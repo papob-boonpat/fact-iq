@@ -39,6 +39,7 @@ function columns(summaries: IssueSummaryCard[]): Column<DataIssueRow>[] {
         <StatusPill tone={ISSUE_TONES[r.issue_type]}>{labels.get(r.issue_type) ?? r.issue_type}</StatusPill>
       ),
     },
+    { key: 'erp', header: 'erp_row_id', className: 'whitespace-nowrap font-mono text-[13px] text-ink-2', render: (r) => r.erp_row_id },
     { key: 'lot', header: 'Lot', className: 'whitespace-nowrap font-mono text-[13px] text-brand', render: (r) => r.lot },
     { key: 'machine', header: 'เครื่อง', className: 'whitespace-nowrap font-mono text-[13px] text-ink-2', render: (r) => r.machine },
     { key: 'operator', header: 'พนักงาน', className: 'whitespace-nowrap', render: (r) => r.operator },
@@ -74,6 +75,9 @@ function IssuesContent({
   const exportCsv = () =>
     saveBlob(buildIssuesCsv(data.rows), `factiq_a01_issues_${filter.toLowerCase()}.csv`);
 
+  // Sessions are fetched per target machine, so a row without a machine code never
+  // reaches this list: the card would always read zero and is left out.
+  const cards = data.summaries.filter((s) => s.issue_type !== 'NO_MC');
   const current = data.summaries.find((s) => s.issue_type === filter);
 
   return (
@@ -85,13 +89,13 @@ function IssuesContent({
         actions={
           <span className="inline-flex items-center gap-2 rounded-[10px] border border-line bg-surface px-3 py-2 text-[13px] text-ink-3">
             <RefreshCw className="h-4 w-4 shrink-0 text-ok-ink" />
-            แก้ใน Today ERP แล้วระบบซิงก์ใหม่ทุก 1 ชั่วโมง โดยไม่นับซ้ำ
+            แก้ใน Today ERP แล้วระบบซิงก์ใหม่วันละ 3 รอบ (06:30 / 14:30 / 22:30) โดยไม่นับซ้ำ
           </span>
         }
       />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        {data.summaries.map((summary) => (
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+        {cards.map((summary) => (
           <ToggleCard
             key={summary.issue_type}
             selected={filter === summary.issue_type}

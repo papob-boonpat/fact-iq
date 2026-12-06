@@ -69,6 +69,7 @@ var oeeColumns = []reportColumn[oeeRow]{
 	numberColumn("stop_min", func(r oeeRow) string { return fixed(r.StopMin, 0) }),
 	numberColumn("qty", func(r oeeRow) string { return strconv.Itoa(r.Qty) }),
 	numberColumn("ideal_min", func(r oeeRow) string { return fixed(r.IdealMin, 0) }),
+	numberColumn("rated_run_min", func(r oeeRow) string { return fixed(r.RatedRunMin, 0) }),
 	numberColumn("availability", func(r oeeRow) string { return optionalFixed(r.Availability, 2) }),
 	numberColumn("performance", func(r oeeRow) string { return optionalFixed(r.Performance, 2) }),
 	numberColumn("quality", func(r oeeRow) string { return optionalFixed(r.Quality, 2) }),
@@ -121,6 +122,7 @@ type issueRow = domain.DataIssueRow
 
 var issueColumns = []reportColumn[issueRow]{
 	textColumn("id", func(r issueRow) string { return r.ID }),
+	textColumn("erp_row_id", func(r issueRow) string { return r.ERPRowID }),
 	textColumn("issue_type", func(r issueRow) string { return string(r.IssueType) }),
 	textColumn("lot", func(r issueRow) string { return r.Lot }),
 	textColumn("machine", func(r issueRow) string { return r.Machine }),

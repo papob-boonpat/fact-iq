@@ -182,6 +182,8 @@ func (s *Overview) quickPreviews(ctx context.Context, machineCode string, record
 		switch summary.IssueType {
 		case domain.IssueNoMachine:
 			previews.A01NoMC = summary.Count
+		case domain.IssueNoQtyNote:
+			previews.A01NoQty = summary.Count
 		case domain.IssueOverlapMC:
 			previews.A01Overlap = summary.Count
 		}

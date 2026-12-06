@@ -110,7 +110,7 @@ export function QuickPreviews({ previews }: { previews: Previews }) {
         <PreviewCard to="/a01" code="A01" title="ข้อมูลที่ต้องแก้">
           <div className="grid grid-cols-3 gap-3">
             <Figure value={previews.a01_total} label="รายการทั้งหมด" />
-            <Figure value={previews.a01_no_mc} label="ไม่มีรหัสเครื่อง" />
+            <Figure value={previews.a01_no_qty_note} label="ไม่มีจำนวนและไม่มีหมายเหตุ" />
             <Figure value={previews.a01_overlap} label="ลงเวลาซ้อนบนเครื่องเดียว" />
           </div>
         </PreviewCard>

@@ -17,8 +17,7 @@ type Interval struct {
 // timestamps are replaced by the receive time.
 const MaxClockSkew = 5 * time.Minute
 
-// Tracker keeps the open interval of every machine in memory (Phase 1 has no
-// Redis) and decides, from messages and from silence, where intervals start and
+// Tracker keeps the open interval of every machine in memory and decides, from messages and from silence, where intervals start and
 // end. It does no I/O: it returns what must be persisted.
 //
 //	state change          close the open interval, open the new one at the message time
@@ -43,6 +42,28 @@ func (t *Tracker) Restore(iv Interval) {
 	defer t.mu.Unlock()
 	cp := iv
 	t.open[iv.MachineCode] = &cp
+}
+
+// Export copies the open intervals, so a failed write can be undone with Import.
+func (t *Tracker) Export() map[string]Interval {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := make(map[string]Interval, len(t.open))
+	for k, v := range t.open {
+		out[k] = *v
+	}
+	return out
+}
+
+// Import replaces the open intervals with a copy made by Export.
+func (t *Tracker) Import(saved map[string]Interval) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.open = make(map[string]*Interval, len(saved))
+	for k, v := range saved {
+		iv := v
+		t.open[k] = &iv
+	}
 }
 
 // Change lists the intervals to write: Closed are final, Open is the one now in

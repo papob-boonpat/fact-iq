@@ -116,6 +116,7 @@ type dataStore interface {
 	service.MachineRepository
 	service.OperatorRepository
 	service.QualityRepository
+	service.AdminRepository
 }
 
 // newHandler serves the demo data.
@@ -152,6 +153,7 @@ func newHandlerWith(cfg config.Config, logger *slog.Logger, data dataStore) (htt
 			Operators: operators,
 			Quality:   quality,
 			Reports:   service.NewReports(data, operators, quality),
+			Admin:     service.NewAdmin(data, data),
 		},
 		Tokens: tokens,
 		// Production is served over HTTPS; development runs on plain HTTP.

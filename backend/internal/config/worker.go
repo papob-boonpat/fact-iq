@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,9 @@ type WorkerConfig struct {
 	MQTTPassword  string
 	TopicData     string
 	TopicEvent    string
+	// MQTTShareGroup subscribes through $share/<group>/<topic>, so several
+	// workers split the messages; empty uses a plain subscription.
+	MQTTShareGroup string
 	// UnknownTimeout is the silence after which a machine is UNKNOWN. This is
 	// the single source of the heartbeat rule.
 	UnknownTimeout time.Duration
@@ -32,6 +36,15 @@ type WorkerConfig struct {
 	ERPToken      string
 	ERPAuthScheme string // "bearer" or "apikey"
 	ERPPageLimit  int
+	// ERPSchedule are the daily sync times (HH:MM, Asia/Bangkok), as offsets from midnight.
+	ERPSchedule []time.Duration
+	// ERPBackfillStart is the first month read for a machine with no backfill_from.
+	ERPBackfillStart time.Time
+	// ERPQCWindowDays is how long lots still waiting for QC are re-queried and
+	// when they age to OUT_OF_RANGE.
+	ERPQCWindowDays int
+	ERPWorkers      int     // parallel plan/QC queries
+	ERPRatePerSec   float64 // TodayERP requests per second (in-process token bucket)
 }
 
 // LoadWorker reads and validates the worker settings. Use ValidateERP and
@@ -48,6 +61,7 @@ func LoadWorker() (WorkerConfig, error) {
 		MQTTPassword:   os.Getenv("MQTT_PASSWORD"),
 		TopicData:      getenv("MQTT_TOPIC_DATA", "Data"),
 		TopicEvent:     getenv("MQTT_TOPIC_EVENT", "Event"),
+		MQTTShareGroup: getenv("MQTT_SHARE_GROUP", "factiq_workers"),
 		ERPBaseURL:     os.Getenv("TODAYERP_BASE_URL"),
 		ERPToken:       os.Getenv("TODAYERP_API_TOKEN"),
 		ERPAuthScheme:  strings.ToLower(getenv("TODAYERP_AUTH_SCHEME", "bearer")),
@@ -61,6 +75,23 @@ func LoadWorker() (WorkerConfig, error) {
 	c.ERPPageLimit, err = strconv.Atoi(getenv("TODAYERP_PAGE_LIMIT", "500"))
 	if err != nil || c.ERPPageLimit < 1 {
 		errs = append(errs, errors.New("TODAYERP_PAGE_LIMIT must be a positive whole number"))
+	}
+	if c.ERPSchedule, err = parseSchedule(getenv("ERP_SYNC_SCHEDULE", "06:30,14:30,22:30")); err != nil {
+		errs = append(errs, err)
+	}
+	if v := os.Getenv("ERP_BACKFILL_START"); v != "" {
+		if c.ERPBackfillStart, err = time.ParseInLocation(time.DateOnly, v, time.FixedZone("Asia/Bangkok", 7*3600)); err != nil {
+			errs = append(errs, errors.New("ERP_BACKFILL_START must be YYYY-MM-DD"))
+		}
+	}
+	if c.ERPQCWindowDays, err = strconv.Atoi(getenv("ERP_QC_WINDOW_DAYS", "90")); err != nil || c.ERPQCWindowDays < 1 || c.ERPQCWindowDays > 365 {
+		errs = append(errs, errors.New("ERP_QC_WINDOW_DAYS must be a whole number from 1 to 365"))
+	}
+	if c.ERPWorkers, err = strconv.Atoi(getenv("ERP_WORKERS", "5")); err != nil || c.ERPWorkers < 1 || c.ERPWorkers > 10 {
+		errs = append(errs, errors.New("ERP_WORKERS must be a whole number from 1 to 10"))
+	}
+	if c.ERPRatePerSec, err = strconv.ParseFloat(getenv("ERP_RATE_PER_SEC", "2"), 64); err != nil || c.ERPRatePerSec <= 0 || c.ERPRatePerSec > 50 {
+		errs = append(errs, errors.New("ERP_RATE_PER_SEC must be a number above 0 and at most 50"))
 	}
 	if c.ERPAuthScheme != "bearer" && c.ERPAuthScheme != "apikey" {
 		errs = append(errs, errors.New(`TODAYERP_AUTH_SCHEME must be "bearer" or "apikey"`))
@@ -93,4 +124,21 @@ func (c WorkerConfig) ValidateERP() error {
 		return errors.New("TODAYERP_API_TOKEN is not set to a real token")
 	}
 	return nil
+}
+
+// parseSchedule reads "06:30,14:30" into sorted offsets from midnight.
+func parseSchedule(v string) ([]time.Duration, error) {
+	var out []time.Duration
+	for _, part := range splitList(v) {
+		t, err := time.Parse("15:04", part)
+		if err != nil {
+			return nil, fmt.Errorf("ERP_SYNC_SCHEDULE %q: each time must be HH:MM", part)
+		}
+		out = append(out, time.Duration(t.Hour())*time.Hour+time.Duration(t.Minute())*time.Minute)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("ERP_SYNC_SCHEDULE needs at least one HH:MM time")
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out, nil
 }

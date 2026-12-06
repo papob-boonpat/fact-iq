@@ -26,7 +26,8 @@ type QuickPreviews struct {
 	M03Summary  string           `json:"m03_summary"`
 	U01Bottom3  []OperatorMetric `json:"u01_bottom3"`
 	A01Total    int              `json:"a01_total"`
-	A01NoMC     int              `json:"a01_no_mc"`
+	A01NoMC     int              `json:"a01_no_mc"` // kept for older clients; the card is hidden
+	A01NoQty    int              `json:"a01_no_qty_note"`
 	A01Overlap  int              `json:"a01_overlap"`
 	A02Ready    int              `json:"a02_ready"`
 	A02Pending  int              `json:"a02_pending"`

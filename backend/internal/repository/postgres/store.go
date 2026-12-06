@@ -448,7 +448,7 @@ GROUP BY 1`, code)
 	}
 
 	rows, err := s.Pool.Query(ctx, `
-SELECT issue_id, issue_type, coalesce(lot_no, '-'), coalesce(machine_code, '-'),
+SELECT issue_id, issue_type, erp_row_id, coalesce(lot_no, '-'), coalesce(machine_code, '-'),
        coalesce(employee_name, employee_id, '-'), started_at, detail
 FROM oee.a01_audit_issues
 WHERE status = 'OPEN' AND (machine_code = $1 OR machine_code IS NULL)
@@ -462,7 +462,7 @@ ORDER BY started_at DESC NULLS LAST, issue_id DESC LIMIT $2`, code, listLimit)
 		var id int64
 		var typ string
 		var at *time.Time
-		if err := rows.Scan(&id, &typ, &r.Lot, &r.Machine, &r.Operator, &at, &r.Detail); err != nil {
+		if err := rows.Scan(&id, &typ, &r.ERPRowID, &r.Lot, &r.Machine, &r.Operator, &at, &r.Detail); err != nil {
 			return resp, err
 		}
 		r.ID, r.IssueType = fmt.Sprintf("ISS-%05d", id), domain.IssueType(typ)

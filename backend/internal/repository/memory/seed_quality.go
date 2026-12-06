@@ -1,6 +1,10 @@
 package memory
 
-import "factiq/internal/domain"
+import (
+	"fmt"
+
+	"factiq/internal/domain"
+)
 
 // dataIssues builds a fresh copy of the issue data set.
 func dataIssues() domain.A01IssuesResponse {
@@ -20,6 +24,9 @@ func dataIssues() domain.A01IssuesResponse {
 		{ID: "ISS-005", IssueType: domain.IssueDuplicateJob, Lot: "LOT-261008-03", Machine: "S-TW-21", Operator: "กิตติพงษ์ ทองดี", StartedAt: "2026-10-08 08:00", Detail: "JobNo JOB-88421 ปรากฏซ้ำ 2 แถวในแผนผลิต"},
 		{ID: "ISS-006", IssueType: domain.IssueNoMachine, Lot: "LOT-261007-05", Machine: "-", Operator: "สุภาพร วงศ์ษา", StartedAt: "2026-10-07 13:10", Detail: "ไม่พบรหัสเครื่องในรายการสแกน ERP"},
 		{ID: "ISS-007", IssueType: domain.IssueOverlapMC, Lot: "LOT-261005-02", Machine: "S-TW-21", Operator: "สมชาย ใจดี", StartedAt: "2026-10-05 08:00", Detail: "ลงเวลาซ้อนบนเครื่องเดียว (08:00–11:45)"},
+	}
+	for i := range rawRows {
+		rawRows[i].ERPRowID = fmt.Sprintf("demo-%03d", i+1)
 	}
 	return domain.A01IssuesResponse{
 		Total:     115,

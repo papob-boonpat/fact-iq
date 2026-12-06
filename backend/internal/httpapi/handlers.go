@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"factiq/internal/domain"
+	"factiq/internal/ratelimit"
 	"factiq/internal/service"
 )
 
@@ -18,6 +19,8 @@ type handlers struct {
 	svc     Services
 	session SessionCookie
 	logins  *loginGuard
+	// syncLimit caps on-demand sync requests per user.
+	syncLimit *ratelimit.Limiter
 }
 
 func (h *handlers) health(w http.ResponseWriter, _ *http.Request) {

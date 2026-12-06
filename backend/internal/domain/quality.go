@@ -27,7 +27,9 @@ type IssueSummaryCard struct {
 }
 
 type DataIssueRow struct {
-	ID        string    `json:"id"`
+	ID string `json:"id"`
+	// ERPRowID is the TodayERP row to fix.
+	ERPRowID  string    `json:"erp_row_id"`
 	IssueType IssueType `json:"issue_type"`
 	Lot       string    `json:"lot"`
 	Machine   string    `json:"machine"`

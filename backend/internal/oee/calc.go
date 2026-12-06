@@ -86,6 +86,7 @@ func ComputeDaily(r domain.DailyRecord) domain.ComputedDailyOEE {
 		StopMin:      r.StopMin,
 		Qty:          r.Qty,
 		IdealMin:     r.IdealMin,
+		RatedRunMin:  ratedRun(r),
 		Availability: avail,
 		Performance:  perf,
 		Quality:      qual,

@@ -81,7 +81,7 @@ export function Sidebar({ user, onLogout }: { user: User; onLogout: () => void }
         >
           <AiIcon className="h-[18px] w-[18px]" />
           <span className="flex-1">{AI_ITEM.label}</span>
-          <span className="text-[11px]">Beta</span>
+          <span className="text-[11px]">เร็วๆ นี้ · Phase 2</span>
         </NavLink>
       </nav>
 

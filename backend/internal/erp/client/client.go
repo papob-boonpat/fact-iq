@@ -143,7 +143,7 @@ func fetchAll[T any](ctx context.Context, c *HTTP, path string, q url.Values, ke
 
 func (c *HTTP) get(ctx context.Context, path string, q url.Values) (page, error) {
 	var p page
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.BaseURL, "/")+path+"?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseOf(c.BaseURL)+path+"?"+q.Encode(), nil)
 	if err != nil {
 		return p, err
 	}
@@ -204,4 +204,10 @@ func decodePage(body []byte) (page, error) {
 		return p, fmt.Errorf("decode: %w", err)
 	}
 	return p, nil
+}
+
+// baseOf accepts the base with or without the /api/v1 prefix, which the request
+// paths already carry (.env.example shows it with the prefix).
+func baseOf(u string) string {
+	return strings.TrimSuffix(strings.TrimRight(u, "/"), "/api/v1")
 }

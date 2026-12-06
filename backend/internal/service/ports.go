@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"time"
 
 	"factiq/internal/domain"
 )
@@ -46,4 +47,21 @@ type QualityRepository interface {
 	// name no machine are included for every machine.
 	DataIssues(ctx context.Context, machineCode string) (domain.A01IssuesResponse, error)
 	QCStatus(ctx context.Context, machineCode string) (domain.A02QCStatusResponse, error)
+}
+
+// AdminRepository serves sync requests and the master data the calculations
+// depend on. Saving calendar, standard or machine rows queues the days they
+// change for recalculation.
+type AdminRepository interface {
+	EnqueueSync(ctx context.Context, kind, machineCode string, from, to time.Time, requestedBy string) (domain.SyncRequest, error)
+	SyncStatus(ctx context.Context, machineCode, month, requestedBy string) (domain.SyncStatus, error)
+	Machines(ctx context.Context) ([]domain.MachineConfig, error)
+	SaveMachine(ctx context.Context, m domain.MachineConfig) error
+	CalendarDays(ctx context.Context, machineCode, month string) ([]domain.CalendarDay, error)
+	SaveCalendar(ctx context.Context, rows []domain.CalendarDay) error
+	PartStandards(ctx context.Context) ([]domain.PartStandard, error)
+	SavePartStandards(ctx context.Context, rows []domain.PartStandard) error
+	Devices(ctx context.Context) ([]domain.Device, error)
+	SaveDevice(ctx context.Context, d domain.Device) error
+	DeleteDevice(ctx context.Context, key string) error
 }

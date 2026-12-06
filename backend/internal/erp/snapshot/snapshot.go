@@ -4,6 +4,7 @@ package snapshot
 
 import (
 	"context"
+	"time"
 
 	"factiq/internal/domain"
 	"factiq/internal/erp/reconcile"
@@ -187,4 +188,23 @@ func (p *Processor) process(ctx context.Context, day staging.MachineDay) error {
 		return err
 	}
 	return p.Store.Replace(ctx, p.Calculator.Machine(res, cal), p.Calculator.Operators(res))
+}
+
+// Run drains the dirty queue until ctx ends: batches back to back while there
+// is work, otherwise it waits for wake or the poll interval.
+func (p *Processor) Run(ctx context.Context, poll time.Duration, wake <-chan struct{}, onError func(error)) {
+	for ctx.Err() == nil {
+		n, err := p.ProcessBatch(ctx, 20)
+		if err != nil && ctx.Err() == nil && onError != nil {
+			onError(err)
+		}
+		if n > 0 && err == nil {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+		case <-wake:
+		case <-time.After(poll):
+		}
+	}
 }

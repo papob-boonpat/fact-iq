@@ -162,3 +162,36 @@ func TestNewHandler_ProductionNeedsOptInForDemoData(t *testing.T) {
 		t.Fatalf("expected development to start, got %v", err)
 	}
 }
+
+// TestNewHandler_AdminRoutes checks the role gate and the memory store's 501.
+func TestNewHandler_AdminRoutes(t *testing.T) {
+	cfg := config.Config{JWTSecret: strings.Repeat("s", 32), TokenTTL: time.Hour, AllowedOrigins: []string{"http://localhost:5173"}}
+	handler, err := newHandler(cfg, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(method, target, body string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	admin := sessionCookie(t, do(http.MethodPost, "/api/v1/auth/login", `{"username":"admin","password":"password"}`))
+	viewer := sessionCookie(t, do(http.MethodPost, "/api/v1/auth/login", `{"username":"viewer","password":"password"}`))
+
+	if got := do(http.MethodGet, "/api/v1/admin/machines", "").Code; got != http.StatusUnauthorized {
+		t.Errorf("anonymous: got %d", got)
+	}
+	if got := do(http.MethodGet, "/api/v1/admin/machines", "", viewer).Code; got != http.StatusForbidden {
+		t.Errorf("viewer: got %d", got)
+	}
+	if got := do(http.MethodPost, "/api/v1/admin/sync", `{}`, viewer).Code; got != http.StatusForbidden {
+		t.Errorf("viewer sync: got %d", got)
+	}
+	if got := do(http.MethodGet, "/api/v1/admin/machines", "", admin).Code; got != http.StatusNotImplemented {
+		t.Errorf("admin on memory store: got %d", got)
+	}
+}

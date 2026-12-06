@@ -26,8 +26,10 @@ for a closed demonstration, build it with:
 cd frontend && VITE_DEMO_LOGIN=true npm run build
 ```
 
-Infrastructure for later phases (TimescaleDB, Redis, Mosquitto) is defined in
-`docker-compose.yml`. The API does not use it yet.
+Infrastructure (TimescaleDB, Mosquitto) is defined in `docker-compose.yml`.
+`DATA_STORE=postgres` makes the API read it; the worker (`cd backend && go run ./cmd/worker`)
+ingests MQTT and syncs TodayERP. Worker settings (`ERP_*`, `MQTT_*`) are in
+[.env.example](.env.example).
 
 ## Configuration
 
@@ -141,6 +143,17 @@ it forwards a browser's own `X-Forwarded-For` unchanged.
 
 The header is read from the right, up to the first address that is not a trusted
 proxy. `X-Real-IP` and `Forwarded` are not read.
+
+## Sync and administration
+
+| Endpoint | Who | Purpose |
+| :--- | :--- | :--- |
+| `GET /api/v1/sync/status` | signed in | Last sync and missing days for a machine and month |
+| `POST /api/v1/sync/requests` | signed in | Ask for fresh ERP data of a short range (5 per user per 10 minutes) |
+| `POST /api/v1/admin/sync` | `admin` | Queue a manual sync of a long range |
+| `/api/v1/admin/{machines,calendar,part-standards,devices}` | `admin` | Master data; calendar and part-standards also take `POST .../import` (CSV) |
+
+These need `DATA_STORE=postgres` (`501` otherwise); a `viewer` gets `403`.
 
 ## Request validation
 

@@ -49,6 +49,8 @@ export interface ComputedDailyOEE {
   stop_min: number;
   qty: number;
   ideal_min: number;
+  /** Run minutes of output that has a standard cycle time (the divisor of P). */
+  rated_run_min: number;
   availability: number | null;
   performance: number | null;
   quality: number | null;
@@ -110,6 +112,7 @@ export interface QuickPreviews {
   u01_bottom3: OperatorMetric[];
   a01_total: number;
   a01_no_mc: number;
+  a01_no_qty_note: number;
   a01_overlap: number;
   a02_ready: number;
   a02_pending: number;
@@ -199,6 +202,8 @@ export interface IssueSummaryCard {
 
 export interface DataIssueRow {
   id: string;
+  /** The TodayERP row to fix. */
+  erp_row_id: string;
   issue_type: IssueType;
   lot: string;
   machine: string;

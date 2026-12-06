@@ -40,28 +40,6 @@ services:
         limits:
           memory: 1536M
 
-  # 3. Cache & Buffer Queue: Redis 7
-  redis:
-    image: redis:7-alpine
-    container_name: factiq_redis
-    restart: always
-    command: redis-server --appendonly yes
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
-    volumes:
-      - redis_data:/data
-    networks:
-      - factiq_net
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    deploy:
-      resources:
-        limits:
-          memory: 256M
-
   # 4. MQTT Broker: Eclipse Mosquitto (รับข้อมูลจากกล่อง IoT)
   mosquitto:
     image: eclipse-mosquitto:2
@@ -99,8 +77,6 @@ services:
   #   depends_on:
   #     timescaledb:
   #       condition: service_healthy
-  #     redis:
-  #       condition: service_healthy
   #   networks:
   #     - factiq_net
   #   healthcheck:
@@ -115,7 +91,6 @@ services:
 
 volumes:
   timescale_data:
-  redis_data:
   mosquitto_data:
   mosquitto_log:
 

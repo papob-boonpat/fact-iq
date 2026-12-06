@@ -35,15 +35,18 @@ type DailyRecord struct {
 // ComputedDailyOEE is the derived daily row used by M01, M02 and R01.
 // A nil rate means it cannot be computed (zero denominator or QC pending).
 type ComputedDailyOEE struct {
-	Date         string   `json:"date"`
-	MCCode       string   `json:"mc_code"`
-	PlannedMin   float64  `json:"planned_min"`
-	OTMin        float64  `json:"ot_min"`
-	ERPMin       float64  `json:"erp_min"`
-	RunMin       float64  `json:"run_min"`
-	StopMin      float64  `json:"stop_min"`
-	Qty          int      `json:"qty"`
-	IdealMin     float64  `json:"ideal_min"`
+	Date       string  `json:"date"`
+	MCCode     string  `json:"mc_code"`
+	PlannedMin float64 `json:"planned_min"`
+	OTMin      float64 `json:"ot_min"`
+	ERPMin     float64 `json:"erp_min"`
+	RunMin     float64 `json:"run_min"`
+	StopMin    float64 `json:"stop_min"`
+	Qty        int     `json:"qty"`
+	IdealMin   float64 `json:"ideal_min"`
+	// RatedRunMin is the run time of output that has a standard cycle time: the
+	// denominator of Performance.
+	RatedRunMin  float64  `json:"rated_run_min"`
 	Availability *float64 `json:"availability"`
 	Performance  *float64 `json:"performance"`
 	Quality      *float64 `json:"quality"`

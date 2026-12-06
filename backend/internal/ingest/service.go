@@ -16,6 +16,10 @@ type Service struct {
 	// Now is replaceable for tests; nil means time.Now.
 	Now func() time.Time
 
+	// writeMu orders every change of the Tracker with its database write, so a
+	// failed write can be rolled back without losing a concurrent watchdog change.
+	writeMu sync.Mutex
+
 	mu      sync.RWMutex
 	mapping Mapping
 	warned  map[string]bool // unmapped devices already reported
@@ -65,6 +69,9 @@ func (s *Service) resolve(mac, machineID string) string {
 func (s *Service) warnUnmapped(mac, machineID string) {
 	key := mac + "|" + machineID
 	s.mu.Lock()
+	if s.warned == nil {
+		s.warned = map[string]bool{}
+	}
 	first := !s.warned[key]
 	s.warned[key] = true
 	s.mu.Unlock()
@@ -72,57 +79,6 @@ func (s *Service) warnUnmapped(mac, machineID string) {
 		s.Log.Warn("message from an unmapped device kept raw only; add a row to machine_id_mapping",
 			"mac", mac, "machine_id", machineID)
 	}
-}
-
-// HandleData processes one message of the Data topic.
-func (s *Service) HandleData(ctx context.Context, topic string, payload []byte) error {
-	r, err := ParseData(payload)
-	if err != nil {
-		return err
-	}
-	received := s.now().UTC()
-	machine := s.resolve(r.MAC, r.MachineID)
-	if err := s.Store.InsertRaw(ctx, RawRow{
-		Topic: topic, ObservedAt: r.ObservedAt, ReceivedAt: received, MAC: r.MAC, MachineID: r.MachineID,
-		MachineCode: machine, State: r.State, Payload: payload,
-	}); err != nil {
-		return fmt.Errorf("store raw Data: %w", err)
-	}
-	if machine == "" {
-		s.warnUnmapped(r.MAC, r.MachineID)
-		return nil
-	}
-	at := r.ObservedAt
-	if skew := received.Sub(at); skew > MaxClockSkew || skew < -MaxClockSkew {
-		s.Log.Warn("device clock off; using receive time", "machine", machine, "skew", skew.Round(time.Second).String())
-		at = received
-	}
-	change, ok := s.Tracker.Observe(machine, r.State, at)
-	if !ok {
-		return nil // out of order; the raw row is kept
-	}
-	return s.Store.WriteChange(ctx, change, at)
-}
-
-// HandleEvent processes one message of the Event topic. Events are stored raw
-// with their cause; they do not move intervals, because the Data heartbeat is
-// the one source of state.
-func (s *Service) HandleEvent(ctx context.Context, topic string, payload []byte) error {
-	e, err := ParseEvent(payload)
-	if err != nil {
-		return err
-	}
-	machine := s.resolve(e.MAC, e.MachineID)
-	if err := s.Store.InsertRaw(ctx, RawRow{
-		Topic: topic, ObservedAt: e.ObservedAt, ReceivedAt: s.now().UTC(), MAC: e.MAC, MachineID: e.MachineID,
-		MachineCode: machine, Cause: e.Cause, Event: e.Event, Payload: payload,
-	}); err != nil {
-		return fmt.Errorf("store raw Event: %w", err)
-	}
-	if machine == "" {
-		s.warnUnmapped(e.MAC, e.MachineID)
-	}
-	return nil
 }
 
 // RunWatchdog marks silent machines UNKNOWN until ctx ends.
@@ -135,10 +91,19 @@ func (s *Service) RunWatchdog(ctx context.Context, every time.Duration) {
 			return
 		case <-t.C:
 		}
-		for _, c := range s.Tracker.Sweep(s.now().UTC()) {
-			if err := s.Store.WriteChange(ctx, c, s.now()); err != nil {
-				s.Log.Error("write UNKNOWN interval", "error", err)
-			}
+		s.sweep(ctx)
+	}
+}
+
+func (s *Service) sweep(ctx context.Context) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	saved := s.Tracker.Export()
+	for _, c := range s.Tracker.Sweep(s.now().UTC()) {
+		if err := s.Store.WriteChange(ctx, c, s.now()); err != nil {
+			s.Tracker.Import(saved) // retried at the next sweep
+			s.Log.Error("write UNKNOWN interval", "error", err)
+			return
 		}
 	}
 }

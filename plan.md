@@ -80,13 +80,23 @@
 3. **การจัดการตัวหารเป็นศูนย์ (`Division by Zero`):** หากตัวหาร $\le 0$ หรือไม่มีข้อมูลตั้งต้น ให้คืนค่า `null` และแสดงเป็น `-` (ห้ามแสดง `0%` หรือ `NaN`)[span_39](start_span)[span_39](end_span)
 4. **ไม่ตัดสินสาเหตุโดยไม่มีข้อมูลรองรับ:** ห้ามระบุว่า **"เครื่องเสีย (Breakdown)"** จากสัญญาณหยุด (`STOP`) ของกล่อง IoT เพียงอย่างเดียว และในหน้า M03 ให้แสดงส่วนต่างเวลา ERP vs เครื่องเดินควบคู่กับหมายเหตุโดยไม่ตัดสินเป็นความผิดพนักงานอัตโนมัติ[span_40](start_span)[span_40](end_span)[span_41](start_span)[span_41](end_span)
 
+
+### 3.4 สถาปัตยกรรมแบบ Lean (PostgreSQL / TimescaleDB อย่างเดียว — ไม่ใช้ Redis)
+
+- **MQTT:** Subscribe `Data` และ `Event` ผ่าน Shared Subscription `$share/factiq_workers/...` (ไม่รับ `ProductOK`, `ProductNG`, `Summary`), แปลง `MACLan1` / `Product.MachineID` เป็น `machine_code` ผ่าน `iot_devices`, เก็บใน Go channel แบบมีขนาดจำกัดแล้ว Bulk Insert ด้วย `pgx` ทุก 1–2 วินาที และ **ACK QoS 1 หลัง Transaction Commit เท่านั้น**
+- **Sync ตามคำขอ:** ใช้ PostgreSQL `LISTEN/NOTIFY` (มี Polling เป็น Fallback) ปลุก Worker; จำกัดอัตราเรียก TodayERP ด้วย Token Bucket ในโปรเซส
+- **Dashboard:** Query ตาราง Snapshot (Layer 3) โดยตรง ไม่มี Cache ภายนอก
+- **Retention:** `iot.raw_machine_telemetry` เก็บ 90 วัน (TimescaleDB `add_retention_policy`) ส่วน `iot.machine_state_intervals` เก็บถาวร
+- **ข้อมูลว่าง:** ค่า `""` ของรหัส (เช่น `machine_code`) ถือเป็น `nil` เสมอ; การ์ด A01 `ไม่มีรหัสเครื่อง` ซ่อนไว้เพราะดึงเฉพาะเครื่องเป้าหมาย
+- **สูตร:** โค้ดใน `internal/erp/snapshot` และ `internal/oee` คือแหล่งอ้างอิงเดียว (A = run ÷ (planned_net + ot), P = ideal ÷ rated_run, Q/OEE เฉพาะวันที่ QC ครบ 100% มิฉะนั้นแสดง `OEE_AP`; ผล QC ผูกกับวันผลิต `started_at` เสมอ)
+
 ---
 
 ## 4. แผนการดำเนินงานแบ่งตามเฟส (6-Week Pilot Roadmap)
 
 ### Phase 1: Project Setup, Infrastructure & Design Tokens (สัปดาห์ที่ 1)
 
-- [x] สร้าง Monorepo (`frontend/`, `backend/`, `infra/`) และตั้งค่า `docker-compose.yml` (TimescaleDB, Redis, Mosquitto, Autoheal)
+- [x] สร้าง Monorepo (`frontend/`, `backend/`, `infra/`) และตั้งค่า `docker-compose.yml` (TimescaleDB, Mosquitto, Autoheal; ไม่ใช้ Redis)
 - [x] ตั้งค่า **React + TypeScript + Vite + Tailwind CSS + shadcn/ui** พร้อมกำหนด Design Tokens สีและฟอนต์ตามไฟล์ Prototype
 - [x] วางโครงสร้าง Go Project (`cmd/api`, `cmd/worker`, `internal/...`)
 
@@ -135,8 +145,8 @@
   1. **Verify Contracts & Rate Limit:** ตรวจสอบ JSON response จริงของ TodayERP (`/api/v1/work-sessions.php`, `daily-plans.php`, `quality-results.php`), เพิ่ม Retry/Backoff/Circuit Breaker ใน `client.HTTP`
   2. **PostgreSQL Adapters (`internal/erp/postgres`):** Implement `staging.Store`, `syncer.State`, `syncer.Locker` (`pg_advisory_lock`), และ `syncer.Requests`
   3. **Sync Orchestrator (`cmd/worker`):** เปิดใช้งาน Scheduler ตามรอบ `06:30, 14:30, 22:30` (Asia/Bangkok), Backfill รายเดือน, Restart Recovery และคิว On-Demand/Manual
-  4. **Data Hygiene & 60-Day Pending QC Queue:**
-     - รวม `lot_no` ในช่วง 60 วันล่าสุดที่ยังค้างสถานะ `PENDING_QC` เข้ากับ Unique Lot Array เพื่อตามเก็บผล QC ที่ออกช้า
+  4. **Data Hygiene & 90-Day Pending QC Queue (`ERP_QC_WINDOW_DAYS=90`):**
+     - รวม `lot_no` ในช่วง 90 วันล่าสุด (ปรับได้ด้วย `ERP_QC_WINDOW_DAYS`)ที่ยังค้างสถานะ `PENDING_QC` เข้ากับ Unique Lot Array เพื่อตามเก็บผล QC ที่ออกช้า
      - บังคับกฎนับ `feed_qty` เพียง 1 ครั้งต่อกลุ่ม `(lot_no, part_no, process_name)`, แปลง `html.UnescapeString` ใน `part_name`, แยก `null` ออกจาก `0` และทำ Interval Merging สำหรับ `erp_min`
   5. **Reconcile & Snapshot Loop:** เชื่อม `oee.recompute_queue` ให้ `reconcile.Engine` และ `snapshot.Processor` ทำงานอัตโนมัติหลัง Sync และคัดกรอง Issue เข้า A01 / สถานะ QC เข้า A02
   6. **API Sync Endpoints (`cmd/api`):** เพิ่ม `POST /api/v1/admin/sync`, `POST /api/v1/sync/requests` และ `GET` สถานะการ Sync

@@ -3,9 +3,14 @@ package ingest
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"factiq/internal/erp/reconcile"
+	"factiq/internal/erp/staging"
 )
 
 // Store is the PostgreSQL side of ingestion.
@@ -96,31 +101,77 @@ func (s Store) WriteChange(ctx context.Context, c Change, observedAt time.Time) 
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	const upsert = `
-		INSERT INTO machine_state_intervals (machine_code, started_at, ended_at, state)
-		VALUES ($1,$2,$3,$4)
-		ON CONFLICT (machine_code, started_at)
-		DO UPDATE SET ended_at = GREATEST(machine_state_intervals.ended_at, EXCLUDED.ended_at), state = EXCLUDED.state`
+	if err := writeChange(ctx, tx, c); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+const upsertIntervalSQL = `
+	INSERT INTO iot.machine_state_intervals (machine_code, started_at, ended_at, state)
+	VALUES ($1,$2,$3,$4)
+	ON CONFLICT (machine_code, started_at)
+	DO UPDATE SET ended_at = GREATEST(iot.machine_state_intervals.ended_at, EXCLUDED.ended_at), state = EXCLUDED.state`
+
+// writeChange writes one change inside tx and queues the affected days for
+// recalculation when the machine changed state.
+func writeChange(ctx context.Context, tx pgx.Tx, c Change) error {
+	days := map[string]struct{}{}
 	for _, iv := range c.Closed {
-		if _, err := tx.Exec(ctx, upsert, iv.MachineCode, iv.Start, iv.End, iv.State); err != nil {
+		if _, err := tx.Exec(ctx, upsertIntervalSQL, iv.MachineCode, iv.Start, iv.End, iv.State); err != nil {
 			return fmt.Errorf("write closed interval: %w", err)
 		}
+		days[iv.MachineCode+"|"+reconcile.DateOf(iv.Start)] = struct{}{}
+		days[iv.MachineCode+"|"+reconcile.DateOf(iv.End)] = struct{}{}
 	}
 	if c.Open != nil {
 		iv := c.Open
-		if _, err := tx.Exec(ctx, upsert, iv.MachineCode, iv.Start, iv.End, iv.State); err != nil {
+		if _, err := tx.Exec(ctx, upsertIntervalSQL, iv.MachineCode, iv.Start, iv.End, iv.State); err != nil {
 			return fmt.Errorf("write open interval: %w", err)
 		}
 		if c.Transition {
 			if _, err := tx.Exec(ctx, `
-				INSERT INTO machine_state_events (machine_code, observed_at, state)
+				INSERT INTO iot.machine_state_events (machine_code, observed_at, state)
 				VALUES ($1,$2,$3) ON CONFLICT (machine_code, observed_at) DO NOTHING`,
 				iv.MachineCode, iv.Start, iv.State); err != nil {
 				return fmt.Errorf("write state event: %w", err)
 			}
+			days[iv.MachineCode+"|"+reconcile.DateOf(iv.Start)] = struct{}{}
 		}
 	}
-	return tx.Commit(ctx)
+	// Only a real change dirties a day; a heartbeat just extends the open interval.
+	if len(c.Closed) == 0 && !c.Transition {
+		return nil
+	}
+	for k := range days {
+		machine, date, _ := strings.Cut(k, "|")
+		if _, err := tx.Exec(ctx, staging.MarkDirtySQL, machine, date, "TELEMETRY"); err != nil {
+			return fmt.Errorf("mark day dirty: %w", err)
+		}
+	}
+	return nil
+}
+
+var rawColumns = []string{"topic", "observed_at", "received_at", "device_mac", "device_machine_id", "machine_code", "state", "machine_cause", "machine_event", "payload"}
+
+// copyRaw bulk-inserts raw rows in one COPY.
+func copyRaw(ctx context.Context, tx pgx.Tx, rows []RawRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	nullable := func(v string) any {
+		if v == "" {
+			return nil
+		}
+		return v
+	}
+	_, err := tx.CopyFrom(ctx, pgx.Identifier{"iot", "raw_machine_telemetry"}, rawColumns,
+		pgx.CopyFromSlice(len(rows), func(i int) ([]any, error) {
+			r := rows[i]
+			return []any{r.Topic, r.ObservedAt, r.ReceivedAt, nullable(r.MAC), nullable(r.MachineID), nullable(r.MachineCode),
+				nullable(r.State), nullable(r.Cause), nullable(r.Event), r.Payload}, nil
+		}))
+	return err
 }
 
 // LastIntervals returns each machine's most recent interval, to restore the
@@ -128,7 +179,7 @@ func (s Store) WriteChange(ctx context.Context, c Change, observedAt time.Time) 
 func (s Store) LastIntervals(ctx context.Context) ([]Interval, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT DISTINCT ON (machine_code) machine_code, started_at, ended_at, state
-		FROM machine_state_intervals ORDER BY machine_code, started_at DESC`)
+		FROM iot.machine_state_intervals ORDER BY machine_code, started_at DESC`)
 	if err != nil {
 		return nil, err
 	}

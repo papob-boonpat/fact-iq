@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"factiq/internal/domain"
+	"factiq/internal/ratelimit"
 	"factiq/internal/service"
 
 	"github.com/go-chi/chi/v5"
@@ -25,6 +26,7 @@ type Services struct {
 	Operators *service.Operators
 	Quality   *service.Quality
 	Reports   *service.Reports
+	Admin     *service.Admin
 }
 
 // Options configures the router.
@@ -42,7 +44,9 @@ type Options struct {
 
 // NewRouter builds the complete HTTP handler.
 func NewRouter(opts Options) (http.Handler, error) {
-	h := &handlers{svc: opts.Services, session: opts.Session, logins: newLoginGuard(time.Now)}
+	h := &handlers{svc: opts.Services, session: opts.Session, logins: newLoginGuard(time.Now),
+		// On-demand sync: 5 requests per user per 10 minutes.
+		syncLimit: ratelimit.New(5, 10*time.Minute, 10000, time.Now)}
 	crossOrigin, err := newCrossOriginProtection(opts.AllowedOrigins)
 	if err != nil {
 		return nil, err
@@ -81,6 +85,27 @@ func NewRouter(opts Options) (http.Handler, error) {
 		private.Get("/api/v1/r01/report", h.report)
 		private.With(requirePermission(domain.User.CanExport, "บัญชีนี้ไม่มีสิทธิ์ส่งออกรายงาน")).
 			Get("/api/v1/r01/export", h.exportReport)
+
+		// Sync: anyone signed in may ask for fresh data of a short range.
+		private.Get("/api/v1/sync/status", h.syncStatus)
+		private.Post("/api/v1/sync/requests", h.requestSync("ON_DEMAND"))
+
+		// Administration: master data and manual syncs. Admin role only.
+		private.Group(func(admin chi.Router) {
+			admin.Use(requirePermission(domain.User.CanAdmin, "ต้องใช้บัญชีแอดมิน"))
+			admin.Post("/api/v1/admin/sync", h.requestSync("MANUAL"))
+			admin.Get("/api/v1/admin/machines", h.listMachines)
+			admin.Put("/api/v1/admin/machines/{code}", h.saveMachine)
+			admin.Get("/api/v1/admin/calendar", h.listCalendar)
+			admin.Put("/api/v1/admin/calendar", h.saveCalendar)
+			admin.Post("/api/v1/admin/calendar/import", h.importCalendar)
+			admin.Get("/api/v1/admin/part-standards", h.listStandards)
+			admin.Put("/api/v1/admin/part-standards", h.saveStandards)
+			admin.Post("/api/v1/admin/part-standards/import", h.importStandards)
+			admin.Get("/api/v1/admin/devices", h.listDevices)
+			admin.Put("/api/v1/admin/devices", h.saveDevice)
+			admin.Delete("/api/v1/admin/devices/{key}", h.deleteDevice)
+		})
 	})
 
 	return r, nil

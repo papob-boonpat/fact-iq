@@ -26,8 +26,9 @@ var Bangkok = time.FixedZone("Asia/Bangkok", 7*60*60)
 // DateOf is the Asia/Bangkok business date (YYYY-MM-DD) of t.
 func DateOf(t time.Time) string { return t.In(Bangkok).Format(time.DateOnly) }
 
-// PendingLookback is how long a lot without QC results keeps being re-queried.
-const PendingLookback = 60 * 24 * time.Hour
+// PendingLookback is how long a lot without QC results keeps being re-queried
+// (ERP_QC_WINDOW_DAYS, default 90). The worker sets it once at startup.
+var PendingLookback = 90 * 24 * time.Hour
 
 // Label maps the stored code to the API contract.
 func (s QCState) Label() domain.QCStatus {
