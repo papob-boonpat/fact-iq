@@ -26,7 +26,7 @@ func (m Mapping) Resolve(mac, machineID string) string {
 }
 
 func (s Store) LoadMapping(ctx context.Context) (Mapping, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT device_key, machine_code FROM machine_id_mapping`)
+	rows, err := s.Pool.Query(ctx, `SELECT device_key, machine_code FROM iot.machine_id_mapping`)
 	if err != nil {
 		return nil, fmt.Errorf("load machine_id_mapping: %w", err)
 	}
@@ -45,7 +45,7 @@ func (s Store) LoadMapping(ctx context.Context) (Mapping, error) {
 // ActiveMachines returns the codes in target_machines, to refuse a mapping or a
 // setting that names an unknown machine.
 func (s Store) ActiveMachines(ctx context.Context) ([]string, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT machine_code FROM target_machines WHERE is_active`)
+	rows, err := s.Pool.Query(ctx, `SELECT machine_code FROM core.target_machines WHERE is_active`)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +77,7 @@ type RawRow struct {
 
 func (s Store) InsertRaw(ctx context.Context, r RawRow) error {
 	_, err := s.Pool.Exec(ctx, `
-		INSERT INTO raw_machine_telemetry
+		INSERT INTO iot.raw_machine_telemetry
 		  (topic, observed_at, received_at, device_mac, device_machine_id, machine_code, state, machine_cause, machine_event, payload)
 		VALUES ($1,$2,$3,NULLIF($4,''),NULLIF($5,''),NULLIF($6,''),NULLIF($7,''),NULLIF($8,''),NULLIF($9,''),$10)`,
 		r.Topic, r.ObservedAt, r.ReceivedAt, r.MAC, r.MachineID, r.MachineCode, r.State, r.Cause, r.Event, r.Payload)

@@ -62,12 +62,15 @@ func run() error {
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(7461001)`); err != nil {
 		return err
 	}
-	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+	if _, err := conn.Exec(ctx, `CREATE SCHEMA IF NOT EXISTS core`); err != nil {
+		return fmt.Errorf("create schema core: %w", err)
+	}
+	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS core.schema_migrations (
 		version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
 		return fmt.Errorf("create schema_migrations: %w", err)
 	}
 	applied := map[string]bool{}
-	rows, err := conn.Query(ctx, `SELECT version FROM schema_migrations`)
+	rows, err := conn.Query(ctx, `SELECT version FROM core.schema_migrations`)
 	if err != nil {
 		return err
 	}
@@ -102,7 +105,7 @@ func run() error {
 		if _, err := conn.Exec(ctx, string(sqlText)); err != nil {
 			return fmt.Errorf("%s: %w", version, err)
 		}
-		if _, err := conn.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1)`, version); err != nil {
+		if _, err := conn.Exec(ctx, `INSERT INTO core.schema_migrations (version) VALUES ($1)`, version); err != nil {
 			return fmt.Errorf("record %s: %w", version, err)
 		}
 		fmt.Println("migrated ", version)

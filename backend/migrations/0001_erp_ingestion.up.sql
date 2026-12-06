@@ -5,13 +5,18 @@
 
 BEGIN;
 
-CREATE EXTENSION IF NOT EXISTS timescaledb;
+-- The extension stays in public; app objects live in schemas core, erp, iot and oee.
+CREATE EXTENSION IF NOT EXISTS timescaledb WITH SCHEMA public;
+CREATE SCHEMA IF NOT EXISTS core;
+CREATE SCHEMA IF NOT EXISTS erp;
+CREATE SCHEMA IF NOT EXISTS iot;
+CREATE SCHEMA IF NOT EXISTS oee;
 
 -- ---------------------------------------------------------------------------
 -- Configuration
 -- ---------------------------------------------------------------------------
 
-CREATE TABLE target_machines (
+CREATE TABLE core.target_machines (
     machine_code    TEXT PRIMARY KEY CHECK (machine_code <> ''),
     machine_name    TEXT NOT NULL DEFAULT '',
     process_name    TEXT NOT NULL DEFAULT '',
@@ -28,8 +33,8 @@ CREATE TABLE target_machines (
 
 -- Per-day override of the shift template (holiday, extra shift, approved OT).
 -- planned_min is NET of breaks; break_min is informational.
-CREATE TABLE machine_calendar (
-    machine_code TEXT NOT NULL REFERENCES target_machines(machine_code),
+CREATE TABLE core.machine_calendar (
+    machine_code TEXT NOT NULL REFERENCES core.target_machines(machine_code),
     work_date    DATE NOT NULL,
     planned_min  NUMERIC(7,2) NOT NULL CHECK (planned_min >= 0),
     ot_min       NUMERIC(7,2) CHECK (ot_min >= 0),     -- NULL: derive from ERP sessions
@@ -38,7 +43,7 @@ CREATE TABLE machine_calendar (
 );
 
 -- Standard cycle time, the source of ideal_min. '' machine_code = any machine.
-CREATE TABLE part_standards (
+CREATE TABLE core.part_standards (
     part_no      TEXT NOT NULL,
     process_name TEXT NOT NULL,
     machine_code TEXT NOT NULL DEFAULT '',
@@ -52,7 +57,7 @@ CREATE TABLE part_standards (
 -- Sync control
 -- ---------------------------------------------------------------------------
 
-CREATE TABLE erp_sync_runs (
+CREATE TABLE erp.erp_sync_runs (
     run_id       BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     trigger_type TEXT NOT NULL CHECK (trigger_type IN ('BACKFILL','SCHEDULED','RECOVERY','MANUAL','ON_DEMAND')),
     machine_code TEXT,
@@ -67,18 +72,18 @@ CREATE TABLE erp_sync_runs (
     finished_at  TIMESTAMPTZ,
     CHECK (from_date IS NULL OR to_date IS NULL OR from_date <= to_date)
 );
-CREATE INDEX erp_sync_runs_recent_idx ON erp_sync_runs (started_at DESC);
+CREATE INDEX erp_sync_runs_recent_idx ON erp.erp_sync_runs (started_at DESC);
 
 -- One checkpoint per resource and machine.
-CREATE TABLE erp_sync_state (
+CREATE TABLE erp.erp_sync_state (
     resource            TEXT NOT NULL CHECK (resource IN ('work_sessions')),
-    machine_code        TEXT NOT NULL REFERENCES target_machines(machine_code),
+    machine_code        TEXT NOT NULL REFERENCES core.target_machines(machine_code),
     backfill_from       DATE,
     backfill_next_month DATE CHECK (extract(day FROM backfill_next_month) = 1),
     backfill_done_at    TIMESTAMPTZ,
     last_success_at     TIMESTAMPTZ,   -- start time of the last fully successful auto/recovery run
     last_attempt_at     TIMESTAMPTZ,
-    last_run_id         BIGINT REFERENCES erp_sync_runs(run_id),
+    last_run_id         BIGINT REFERENCES erp.erp_sync_runs(run_id),
     consecutive_failures INTEGER NOT NULL DEFAULT 0,
     last_error          TEXT,
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -86,25 +91,25 @@ CREATE TABLE erp_sync_state (
 );
 
 -- Which machine days have ever been fetched; "no rows" differs from "never synced".
-CREATE TABLE erp_synced_days (
-    machine_code TEXT NOT NULL REFERENCES target_machines(machine_code),
+CREATE TABLE erp.erp_synced_days (
+    machine_code TEXT NOT NULL REFERENCES core.target_machines(machine_code),
     work_date    DATE NOT NULL,
     synced_at    TIMESTAMPTZ NOT NULL,
-    run_id       BIGINT NOT NULL REFERENCES erp_sync_runs(run_id),
+    run_id       BIGINT NOT NULL REFERENCES erp.erp_sync_runs(run_id),
     PRIMARY KEY (machine_code, work_date)
 );
 
 -- Queue for manual and on-demand syncs, written by the API (POST only).
-CREATE TABLE erp_sync_requests (
+CREATE TABLE erp.erp_sync_requests (
     request_id   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     kind         TEXT NOT NULL CHECK (kind IN ('MANUAL','ON_DEMAND')),
-    machine_code TEXT NOT NULL REFERENCES target_machines(machine_code),
+    machine_code TEXT NOT NULL REFERENCES core.target_machines(machine_code),
     from_date    DATE NOT NULL,
     to_date      DATE NOT NULL,
     status       TEXT NOT NULL DEFAULT 'QUEUED' CHECK (status IN ('QUEUED','RUNNING','DONE','FAILED')),
     requested_by TEXT NOT NULL,
     attempts     INTEGER NOT NULL DEFAULT 0,
-    run_id       BIGINT REFERENCES erp_sync_runs(run_id),
+    run_id       BIGINT REFERENCES erp.erp_sync_runs(run_id),
     error        TEXT,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     finished_at  TIMESTAMPTZ,
@@ -112,10 +117,10 @@ CREATE TABLE erp_sync_requests (
 );
 -- Identical requests that are still active collapse into one.
 CREATE UNIQUE INDEX erp_sync_requests_active_uq
-    ON erp_sync_requests (machine_code, from_date, to_date)
+    ON erp.erp_sync_requests (machine_code, from_date, to_date)
     WHERE status IN ('QUEUED','RUNNING');
 CREATE INDEX erp_sync_requests_queue_idx
-    ON erp_sync_requests (kind, created_at) WHERE status = 'QUEUED';
+    ON erp.erp_sync_requests (kind, created_at) WHERE status = 'QUEUED';
 
 -- ---------------------------------------------------------------------------
 -- Layer 1: raw ERP mirror. Plain tables on purpose: a hypertable would force
@@ -124,7 +129,7 @@ CREATE INDEX erp_sync_requests_queue_idx
 -- erp_row_id is the ERP "id", or "h:<sha256>" while ERP sends none.
 -- ---------------------------------------------------------------------------
 
-CREATE TABLE erp_raw_work_sessions (
+CREATE TABLE erp.erp_raw_work_sessions (
     erp_row_id    TEXT PRIMARY KEY CHECK (erp_row_id <> ''),
     machine_code  TEXT,
     lot_no        TEXT,
@@ -147,14 +152,14 @@ CREATE TABLE erp_raw_work_sessions (
     first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    last_seen_run_id BIGINT NOT NULL REFERENCES erp_sync_runs(run_id)
+    last_seen_run_id BIGINT NOT NULL REFERENCES erp.erp_sync_runs(run_id)
 );
-CREATE INDEX erp_raw_ws_machine_date_idx  ON erp_raw_work_sessions (machine_code, started_date) WHERE NOT is_deleted;
-CREATE INDEX erp_raw_ws_machine_time_idx  ON erp_raw_work_sessions (machine_code, started_at, ended_at) WHERE NOT is_deleted;
-CREATE INDEX erp_raw_ws_lot_idx           ON erp_raw_work_sessions (lot_no) WHERE NOT is_deleted;
-CREATE INDEX erp_raw_ws_open_idx          ON erp_raw_work_sessions (machine_code, started_date) WHERE ended_at IS NULL AND NOT is_deleted;
+CREATE INDEX erp_raw_ws_machine_date_idx  ON erp.erp_raw_work_sessions (machine_code, started_date) WHERE NOT is_deleted;
+CREATE INDEX erp_raw_ws_machine_time_idx  ON erp.erp_raw_work_sessions (machine_code, started_at, ended_at) WHERE NOT is_deleted;
+CREATE INDEX erp_raw_ws_lot_idx           ON erp.erp_raw_work_sessions (lot_no) WHERE NOT is_deleted;
+CREATE INDEX erp_raw_ws_open_idx          ON erp.erp_raw_work_sessions (machine_code, started_date) WHERE ended_at IS NULL AND NOT is_deleted;
 
-CREATE TABLE erp_raw_daily_plans (
+CREATE TABLE erp.erp_raw_daily_plans (
     erp_row_id    TEXT PRIMARY KEY CHECK (erp_row_id <> ''),
     job_no        TEXT NOT NULL,        -- deliberately NOT unique
     plan_date     DATE,
@@ -171,12 +176,12 @@ CREATE TABLE erp_raw_daily_plans (
     first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    last_seen_run_id BIGINT NOT NULL REFERENCES erp_sync_runs(run_id)
+    last_seen_run_id BIGINT NOT NULL REFERENCES erp.erp_sync_runs(run_id)
 );
-CREATE INDEX erp_raw_dp_job_idx  ON erp_raw_daily_plans (job_no) WHERE NOT is_deleted;
-CREATE INDEX erp_raw_dp_date_idx ON erp_raw_daily_plans (plan_date) WHERE NOT is_deleted;
+CREATE INDEX erp_raw_dp_job_idx  ON erp.erp_raw_daily_plans (job_no) WHERE NOT is_deleted;
+CREATE INDEX erp_raw_dp_date_idx ON erp.erp_raw_daily_plans (plan_date) WHERE NOT is_deleted;
 
-CREATE TABLE erp_raw_quality_results (
+CREATE TABLE erp.erp_raw_quality_results (
     erp_row_id    TEXT PRIMARY KEY CHECK (erp_row_id <> ''),
     lot_no        TEXT NOT NULL,
     part_no       TEXT,
@@ -193,15 +198,15 @@ CREATE TABLE erp_raw_quality_results (
     first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    last_seen_run_id BIGINT NOT NULL REFERENCES erp_sync_runs(run_id)
+    last_seen_run_id BIGINT NOT NULL REFERENCES erp.erp_sync_runs(run_id)
 );
-CREATE INDEX erp_raw_qr_group_idx ON erp_raw_quality_results (lot_no, part_no, process_name) WHERE NOT is_deleted;
+CREATE INDEX erp_raw_qr_group_idx ON erp.erp_raw_quality_results (lot_no, part_no, process_name) WHERE NOT is_deleted;
 
 -- ---------------------------------------------------------------------------
 -- IoT telemetry (hypertables)
 -- ---------------------------------------------------------------------------
 
-CREATE TABLE machine_state_events (
+CREATE TABLE iot.machine_state_events (
     machine_code TEXT NOT NULL,
     observed_at  TIMESTAMPTZ NOT NULL,     -- device clock
     state        TEXT NOT NULL CHECK (state IN ('RUN','STOP','UNKNOWN')),
@@ -210,10 +215,10 @@ CREATE TABLE machine_state_events (
     received_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (machine_code, observed_at)
 );
-SELECT create_hypertable('machine_state_events', by_range('observed_at', INTERVAL '7 days'));
+SELECT create_hypertable('iot.machine_state_events', by_range('observed_at', INTERVAL '7 days'));
 
 -- Derived from events. Time not covered by any interval is UNKNOWN.
-CREATE TABLE machine_state_intervals (
+CREATE TABLE iot.machine_state_intervals (
     machine_code TEXT NOT NULL,
     started_at   TIMESTAMPTZ NOT NULL,
     ended_at     TIMESTAMPTZ NOT NULL,     -- open interval: last heartbeat seen
@@ -222,15 +227,15 @@ CREATE TABLE machine_state_intervals (
     PRIMARY KEY (machine_code, started_at),
     CHECK (ended_at >= started_at)
 );
-SELECT create_hypertable('machine_state_intervals', by_range('started_at', INTERVAL '30 days'));
+SELECT create_hypertable('iot.machine_state_intervals', by_range('started_at', INTERVAL '30 days'));
 CREATE INDEX machine_state_intervals_run_idx
-    ON machine_state_intervals (machine_code, started_at DESC, ended_at) WHERE state = 'RUN';
+    ON iot.machine_state_intervals (machine_code, started_at DESC, ended_at) WHERE state = 'RUN';
 
 -- ---------------------------------------------------------------------------
 -- Layer 2: audit
 -- ---------------------------------------------------------------------------
 
-CREATE TABLE a01_audit_issues (
+CREATE TABLE oee.a01_audit_issues (
     issue_id     BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     issue_type   TEXT NOT NULL CHECK (issue_type IN ('NO_MC','NO_QTY_NOTE','NO_OUT_TIME','OVERLAP_MC','DUP_JOB')),
     source_table TEXT NOT NULL CHECK (source_table IN ('erp_raw_work_sessions','erp_raw_daily_plans')),
@@ -248,15 +253,15 @@ CREATE TABLE a01_audit_issues (
     resolved_at  TIMESTAMPTZ,
     UNIQUE (issue_type, source_table, erp_row_id)
 );
-CREATE INDEX a01_open_type_idx    ON a01_audit_issues (issue_type, started_at DESC) WHERE status = 'OPEN';
-CREATE INDEX a01_open_machine_idx ON a01_audit_issues (machine_code, started_at DESC) WHERE status = 'OPEN';
-CREATE INDEX a01_open_lot_idx     ON a01_audit_issues (lot_no) WHERE status = 'OPEN';
+CREATE INDEX a01_open_type_idx    ON oee.a01_audit_issues (issue_type, started_at DESC) WHERE status = 'OPEN';
+CREATE INDEX a01_open_machine_idx ON oee.a01_audit_issues (machine_code, started_at DESC) WHERE status = 'OPEN';
+CREATE INDEX a01_open_lot_idx     ON oee.a01_audit_issues (lot_no) WHERE status = 'OPEN';
 
 -- ---------------------------------------------------------------------------
 -- Layer 2: curated. '' means "ERP sent none" in key columns.
 -- ---------------------------------------------------------------------------
 
-CREATE TABLE lot_quality_summaries (
+CREATE TABLE oee.lot_quality_summaries (
     lot_no        TEXT NOT NULL,
     part_no       TEXT NOT NULL DEFAULT '',
     process_name  TEXT NOT NULL DEFAULT '',
@@ -278,11 +283,11 @@ CREATE TABLE lot_quality_summaries (
     CHECK ((q_status = 'COMPLETE' AND feed_qty IS NOT NULL AND ng_qty IS NOT NULL AND ng_qty <= feed_qty)
         OR (q_status <> 'COMPLETE' AND ng_qty IS NULL))
 );
-CREATE INDEX lot_quality_pending_idx ON lot_quality_summaries (last_production_date) WHERE q_status = 'PENDING_QC';
+CREATE INDEX lot_quality_pending_idx ON oee.lot_quality_summaries (last_production_date) WHERE q_status = 'PENDING_QC';
 
-CREATE TABLE production_lots (
+CREATE TABLE oee.production_lots (
     production_date DATE NOT NULL,          -- Bangkok date of session started_at
-    machine_code    TEXT NOT NULL REFERENCES target_machines(machine_code),
+    machine_code    TEXT NOT NULL REFERENCES core.target_machines(machine_code),
     lot_no          TEXT NOT NULL,
     part_no         TEXT NOT NULL DEFAULT '',
     process_name    TEXT NOT NULL DEFAULT '',
@@ -307,12 +312,12 @@ CREATE TABLE production_lots (
     computed_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (production_date, machine_code, lot_no, part_no, process_name)
 );
-CREATE INDEX production_lots_lot_idx     ON production_lots (lot_no, part_no, process_name);
-CREATE INDEX production_lots_machine_idx ON production_lots (machine_code, production_date);
+CREATE INDEX production_lots_lot_idx     ON oee.production_lots (lot_no, part_no, process_name);
+CREATE INDEX production_lots_machine_idx ON oee.production_lots (machine_code, production_date);
 
 -- Operator share of each curated lot row; source of operator snapshots and of
 -- distinct lot counts over a period.
-CREATE TABLE lot_operator_contributions (
+CREATE TABLE oee.lot_operator_contributions (
     production_date DATE NOT NULL,
     machine_code    TEXT NOT NULL,
     lot_no          TEXT NOT NULL,
@@ -331,12 +336,12 @@ CREATE TABLE lot_operator_contributions (
     alloc_ng_qty    NUMERIC(14,4),
     PRIMARY KEY (production_date, machine_code, lot_no, part_no, process_name, employee_id),
     FOREIGN KEY (production_date, machine_code, lot_no, part_no, process_name)
-        REFERENCES production_lots ON DELETE CASCADE
+        REFERENCES oee.production_lots ON DELETE CASCADE
 );
-CREATE INDEX lot_operator_employee_idx ON lot_operator_contributions (employee_id, production_date);
+CREATE INDEX lot_operator_employee_idx ON oee.lot_operator_contributions (employee_id, production_date);
 
 -- Machine days waiting for recalculation.
-CREATE TABLE recompute_queue (
+CREATE TABLE oee.recompute_queue (
     machine_code    TEXT NOT NULL,
     production_date DATE NOT NULL,
     generation      BIGINT NOT NULL DEFAULT 1,  -- bumped on every new mark
@@ -347,16 +352,16 @@ CREATE TABLE recompute_queue (
     last_error      TEXT,
     PRIMARY KEY (machine_code, production_date)
 );
-CREATE INDEX recompute_queue_order_idx ON recompute_queue (enqueued_at);
+CREATE INDEX recompute_queue_order_idx ON oee.recompute_queue (enqueued_at);
 
 -- ---------------------------------------------------------------------------
 -- Layer 3: snapshots. Numerators and denominators only, no percentages.
 -- Plain tables: 200 machines x 365 days is about 73k rows a year.
 -- ---------------------------------------------------------------------------
 
-CREATE TABLE daily_machine_oee_snapshots (
+CREATE TABLE oee.daily_machine_oee_snapshots (
     snapshot_date DATE NOT NULL,
-    machine_code  TEXT NOT NULL REFERENCES target_machines(machine_code),
+    machine_code  TEXT NOT NULL REFERENCES core.target_machines(machine_code),
     planned_min   NUMERIC(10,2) NOT NULL CHECK (planned_min >= 0),  -- net of breaks
     ot_min        NUMERIC(10,2) NOT NULL CHECK (ot_min >= 0),
     break_min     NUMERIC(10,2) NOT NULL CHECK (break_min >= 0),
@@ -384,14 +389,14 @@ CREATE TABLE daily_machine_oee_snapshots (
         OR (feed_qty IS NOT NULL AND ng_qty IS NOT NULL AND good_qty = feed_qty - ng_qty)),
     CHECK (abs(erp_min - run_min - stop_min - unknown_min) <= 0.05)
 );
-CREATE INDEX daily_machine_snap_machine_idx ON daily_machine_oee_snapshots (machine_code, snapshot_date);
+CREATE INDEX daily_machine_snap_machine_idx ON oee.daily_machine_oee_snapshots (machine_code, snapshot_date);
 
-CREATE TABLE daily_operator_snapshots (
+CREATE TABLE oee.daily_operator_snapshots (
     snapshot_date DATE NOT NULL,
     employee_id   TEXT NOT NULL,
     part_no       TEXT NOT NULL DEFAULT '',
     process_name  TEXT NOT NULL DEFAULT '',
-    machine_code  TEXT NOT NULL REFERENCES target_machines(machine_code),
+    machine_code  TEXT NOT NULL REFERENCES core.target_machines(machine_code),
     employee_name TEXT,
     session_count INTEGER NOT NULL,
     lot_count     INTEGER NOT NULL,
@@ -415,13 +420,13 @@ CREATE TABLE daily_operator_snapshots (
     CHECK ((solo_feed_qty IS NULL) = (solo_ng_qty IS NULL)),
     CHECK ((shared_est_feed_qty IS NULL) = (shared_est_ng_qty IS NULL))
 );
-CREATE INDEX daily_operator_snap_emp_idx     ON daily_operator_snapshots (employee_id, snapshot_date);
-CREATE INDEX daily_operator_snap_part_idx    ON daily_operator_snapshots (part_no, process_name, snapshot_date);
-CREATE INDEX daily_operator_snap_machine_idx ON daily_operator_snapshots (machine_code, snapshot_date);
+CREATE INDEX daily_operator_snap_emp_idx     ON oee.daily_operator_snapshots (employee_id, snapshot_date);
+CREATE INDEX daily_operator_snap_part_idx    ON oee.daily_operator_snapshots (part_no, process_name, snapshot_date);
+CREATE INDEX daily_operator_snap_machine_idx ON oee.daily_operator_snapshots (machine_code, snapshot_date);
 
 -- Monthly roll-up: sums only. Mirrors oee.Aggregate: Q uses COMPLETE days only,
 -- and days without telemetry are left out of A and P.
-CREATE VIEW v_monthly_machine_oee AS
+CREATE VIEW oee.v_monthly_machine_oee AS
 SELECT machine_code,
        date_trunc('month', snapshot_date)::date AS month,
        count(*) FILTER (WHERE (telemetry_status <> 'NONE' AND planned_min + ot_min > 0)
@@ -437,11 +442,11 @@ SELECT machine_code,
        sum(total_qty)                                                         AS total_qty,
        sum(erp_min)                                                           AS erp_min,
        sum(run_min)                                                           AS run_min
-FROM daily_machine_oee_snapshots
+FROM oee.daily_machine_oee_snapshots
 GROUP BY machine_code, date_trunc('month', snapshot_date);
 
 -- Pilot machines.
-INSERT INTO target_machines (machine_code) VALUES ('S-TW-21'), ('S-CT-11')
+INSERT INTO core.target_machines (machine_code) VALUES ('S-TW-21'), ('S-CT-11')
 ON CONFLICT DO NOTHING;
 
 COMMIT;
