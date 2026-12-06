@@ -1,0 +1,124 @@
+version: '3.8'
+
+services:
+  # 1. Self-Healing Watchdog: รีสตาร์ท Container ที่ไม่ผ่าน Healthcheck อัตโนมัติภายใน 15-30 วินาที
+  autoheal:
+    image: willfarrell/autoheal:latest
+    container_name: factiq_autoheal
+    restart: always
+    environment:
+      - AUTOHEAL_CONTAINER_LABEL=all
+      - AUTOHEAL_INTERVAL=15
+      - AUTOHEAL_START_PERIOD=30
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - factiq_net
+
+  # 2. Primary Database: PostgreSQL 16 + TimescaleDB (รองรับ Time-series & Relational)
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    container_name: factiq_db
+    restart: always
+    environment:
+      POSTGRES_USER: ${DB_USER:-factiq_admin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-factiq_secret_2026}
+      POSTGRES_DB: ${DB_NAME:-factiq}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - timescale_data:/var/lib/postgresql/data
+    networks:
+      - factiq_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-factiq_admin} -d ${DB_NAME:-factiq}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+
+  # 3. Cache & Buffer Queue: Redis 7
+  redis:
+    image: redis:7-alpine
+    container_name: factiq_redis
+    restart: always
+    command: redis-server --appendonly yes
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - factiq_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  # 4. MQTT Broker: Eclipse Mosquitto (รับข้อมูลจากกล่อง IoT)
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: factiq_mqtt
+    restart: always
+    ports:
+      - "${MQTT_PORT:-1883}:1883"
+      - "${MQTTS_PORT:-8883}:8883"
+    volumes:
+      - ./infra/mosquitto/config:/mosquitto/config
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_log:/mosquitto/log
+    networks:
+      - factiq_net
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -t '$$SYS/#' -C 1 -i healthcheck -W 3 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  # 5. Go Backend API (เปิดใช้งานเมื่อเริ่มเขียนโค้ด Phase 2)
+  # backend-api:
+  #   build:
+  #     context: ./backend
+  #     dockerfile: Dockerfile
+  #   container_name: factiq_api
+  #   restart: always
+  #   env_file: .env
+  #   ports:
+  #     - "8080:8080"
+  #   depends_on:
+  #     timescaledb:
+  #       condition: service_healthy
+  #     redis:
+  #       condition: service_healthy
+  #   networks:
+  #     - factiq_net
+  #   healthcheck:
+  #     test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/health"]
+  #     interval: 15s
+  #     timeout: 5s
+  #     retries: 3
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         memory: 512M
+
+volumes:
+  timescale_data:
+  redis_data:
+  mosquitto_data:
+  mosquitto_log:
+
+networks:
+  factiq_net:
+    driver: bridge

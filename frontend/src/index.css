@@ -1,0 +1,63 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "IBM Plex Sans Thai", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  /* Design tokens from the FactIQ design (iSmart OEE, light). Charts mirror
+     these in shared/charts/chartTheme.ts. */
+  --color-canvas: #f3f5f8;
+  --color-surface: #ffffff;
+  --color-inset: #f1f4f8;
+  --color-line: #e3e8ef;
+  --color-line-soft: #eceff3;
+  --color-line-input: #d7dee8;
+
+  --color-ink: #212529;
+  --color-ink-2: #334155;
+  --color-ink-3: #475569;
+  --color-muted: #64748b;
+
+  --color-brand: #004583;
+  --color-brand-dark: #00335f;
+  --color-brand-light: #0a5da6;
+
+  /* Status colours: the base fills shapes, -ink is readable as text. */
+  --color-ok: #16a34a;
+  --color-ok-ink: #15803d;
+  --color-warn: #d97706;
+  --color-warn-ink: #92400e;
+  --color-bad: #dc2626;
+  --color-bad-ink: #b91c1c;
+
+  /* Chart series. */
+  --color-data: #0284c7;
+  --color-data-soft: #a8c6e8;
+  --color-idle: #8592a6;
+}
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  background-color: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-line-input);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-idle);
+}

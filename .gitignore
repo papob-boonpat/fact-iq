@@ -1,0 +1,13 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+
+# Go
+backend/bin/
+*.test
+*.out
+
+# Frontend
+node_modules/
+dist/
