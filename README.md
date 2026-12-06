@@ -32,7 +32,7 @@ Infrastructure for later phases (TimescaleDB, Redis, Mosquitto) is defined in
 ## Configuration
 
 Settings come from environment variables; see [.env.example](.env.example).
-The API does not read `.env` files itself.
+In development the Go programs load the nearest `.env` (working directory or a parent) without overriding variables already set; with `APP_ENV=production` in the real environment they do not read it.
 
 | Variable | Used by | Default | Notes |
 | :--- | :--- | :--- | :--- |

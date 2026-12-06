@@ -30,6 +30,13 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 
+	if path, err := config.LoadDotEnv(); err != nil {
+		logger.Error("read .env", "error", err)
+		os.Exit(1)
+	} else if path != "" {
+		logger.Info("loaded .env (development only)", "path", path)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

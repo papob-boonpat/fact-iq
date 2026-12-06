@@ -11,3 +11,6 @@ backend/bin/
 # Frontend
 node_modules/
 dist/
+
+# Spec with real dev credentials
+factiq_phase_1_dev_spec.md

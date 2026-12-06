@@ -1,8 +1,8 @@
 // Package erp holds the TodayERP row types shared by the ingestion pipeline,
 // with the cleaning rules applied while decoding them.
 //
-// The JSON field names are assumptions until a real TodayERP response has been
-// checked; see backend/docs/erp-ingestion-plan.md.
+// Field names follow the sample rows in factiq_phase_1_dev_spec.md. The
+// response envelope is still unconfirmed (see internal/erp/client).
 package erp
 
 import (
@@ -19,6 +19,9 @@ type WorkSession struct {
 	PartNo       OptString  `json:"part_no"`
 	PartName     OptString  `json:"part_name"`
 	ProcessName  OptString  `json:"process_name"`
+	LineCode     OptString  `json:"line_code"`
+	Status       OptString  `json:"status"`
+	WorkMin      OptDecimal `json:"work_min"`
 	EmployeeID   OptString  `json:"employee_id"`
 	EmployeeName OptString  `json:"employee_name"`
 	StartedAt    OptTime    `json:"started_at"`
@@ -36,7 +39,7 @@ type WorkSession struct {
 type DailyPlan struct {
 	ID          OptString  `json:"id"`
 	JobNo       OptString  `json:"job_no"`
-	PlanDate    OptTime    `json:"plan_date"`
+	PlanDate    OptTime    `json:"planned_finish_on"` // date the lot is planned to finish
 	MachineCode OptString  `json:"machine_code"`
 	PartNo      OptString  `json:"part_no"`
 	PartName    OptString  `json:"part_name"`

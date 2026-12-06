@@ -2,6 +2,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,15 +46,28 @@ type Doer interface {
 	Do(*http.Request) (*http.Response, error)
 }
 
+// Auth header schemes. TodaySoft issues one of the two; see ERP spec 4.1.
+const (
+	AuthBearer = "bearer" // Authorization: Bearer <token>
+	AuthAPIKey = "apikey" // X-API-Key: <token>
+)
+
+// ErrNoToken is returned before any request when the token is missing or still
+// the placeholder from .env.example.
+var ErrNoToken = errors.New("erp: TODAYERP_API_TOKEN is not set to a real token")
+
 type HTTP struct {
-	BaseURL string
-	Token   string // sent as a bearer token; the real scheme is to be confirmed
-	Client  Doer   // nil: a client with a 30s timeout
+	BaseURL    string
+	Token      string
+	AuthScheme string // AuthBearer (default) or AuthAPIKey
+	PageLimit  int    // rows per page; 0 means PageLimit
+	Client     Doer   // nil: a client with a 30s timeout
 }
 
 var _ API = (*HTTP)(nil)
 
-// page is the assumed response envelope.
+// page is the assumed response envelope. A bare JSON array is also accepted and
+// counts as a single, complete page (see decodePage).
 type page struct {
 	Data       []json.RawMessage `json:"data"`
 	Pagination *struct {
@@ -88,7 +102,7 @@ func fetchAll[T any](ctx context.Context, c *HTTP, path string, q url.Values, ke
 	var rows []T
 	var firstTotal *int
 	for n := 1; n <= maxPages; n++ {
-		q.Set("limit", strconv.Itoa(PageLimit))
+		q.Set("limit", strconv.Itoa(c.pageLimit()))
 		q.Set("page", strconv.Itoa(n))
 		p, err := c.get(ctx, path, q)
 		if err != nil {
@@ -134,7 +148,12 @@ func (c *HTTP) get(ctx context.Context, path string, q url.Values) (page, error)
 		return p, err
 	}
 	req.Header.Set("Accept", "application/json")
-	if c.Token != "" {
+	if c.Token == "" || strings.HasPrefix(c.Token, "your_") {
+		return p, ErrNoToken
+	}
+	if c.AuthScheme == AuthAPIKey {
+		req.Header.Set("X-API-Key", c.Token)
+	} else {
 		req.Header.Set("Authorization", "Bearer "+c.Token)
 	}
 	doer := c.Client
@@ -149,7 +168,39 @@ func (c *HTTP) get(ctx context.Context, path string, q url.Values) (page, error)
 	if res.StatusCode != http.StatusOK {
 		return p, fmt.Errorf("status %d", res.StatusCode)
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, maxBodySize)).Decode(&p); err != nil {
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxBodySize))
+	if err != nil {
+		return p, fmt.Errorf("read body: %w", err)
+	}
+	return decodePage(body)
+}
+
+func (c *HTTP) pageLimit() int {
+	if c.PageLimit > 0 {
+		return c.PageLimit
+	}
+	return PageLimit
+}
+
+// decodePage accepts {"data":[...],"pagination":{...}} or a bare array. A bare
+// array is only trusted as complete while it is shorter than a full page, which
+// fetchAll cannot see, so it is reported with total_pages 1 and the caller's
+// row count check is the only guard: confirm the real shape with TodaySoft.
+func decodePage(body []byte) (page, error) {
+	var p page
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		if err := json.Unmarshal(trimmed, &p.Data); err != nil {
+			return p, fmt.Errorf("decode: %w", err)
+		}
+		p.Pagination = &struct {
+			Page       int  `json:"page"`
+			TotalPages int  `json:"total_pages"`
+			Total      *int `json:"total"`
+		}{Page: 1, TotalPages: 1}
+		return p, nil
+	}
+	if err := json.Unmarshal(trimmed, &p); err != nil {
 		return p, fmt.Errorf("decode: %w", err)
 	}
 	return p, nil

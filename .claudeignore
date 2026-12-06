@@ -1,0 +1,9 @@
+# Large / generated files (save tokens & prevent context pollution)
+FactIQ – iSmart OEE-light.html
+frontend/dist/
+frontend/node_modules/
+frontend/package-lock.json
+backend/bin/
+*.test
+*.out
+.DS_Store
