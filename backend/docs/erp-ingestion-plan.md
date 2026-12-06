@@ -75,8 +75,10 @@ uses the standard library only.
 Implemented already: optional-value decoding, fallback keys, HTTP pagination,
 worker pool, month chunking, recovery range, snapshot-to-`DailyRecord` mapping,
 the two orchestration loops (`Engine.Reconcile`, `Processor.ProcessBatch`) and
-the Layer 1 and lot-quality SQL. Rules, consolidators, calculators, adapters and
-scheduling are **interfaces only**.
+the Layer 1 and lot-quality SQL. Rules, consolidators, calculators and the pgx adapters
+for Layers 2 and 3 (`internal/erp/postgres`) are implemented. Staging and syncer
+adapters, the loop that drains `oee.recompute_queue`, and scheduling are still
+**interfaces only** (Phase 5).
 
 **Redis** holds the telemetry stream, a wake-up channel for new sync requests,
 the shared ERP rate limit and the API's snapshot cache. Anything that must
@@ -248,19 +250,19 @@ Each step depends on the ones above it.
 - [ ] 3.2 Redis stream consumer; `IntervalBuilder`; rebuild and dirty marks
 
 **4. Layer 2**
-- [ ] 4.1 A01 rules and issue lifecycle
+- [x] 4.1 A01 rules and issue lifecycle
 - [ ] 4.2 Lot quality (`UpsertLotQualitySQL`) and daily ageing to `OUT_OF_RANGE`
-- [ ] 4.3 `IntervalEngine` sweep
-- [ ] 4.4 `LotConsolidator`, standards, allocation
+- [x] 4.3 `IntervalEngine` sweep
+- [x] 4.4 `LotConsolidator`, standards, allocation
 
 **5. Layer 3**
-- [ ] 5.1 `Calculator` for machines and operators; calendars
+- [x] 5.1 `Calculator` for machines and operators; calendars
 - [ ] 5.2 `Queue` and `Processor` loop; full-rebuild command by `calc_version`
 - [ ] 5.3 Mark dirty on edits to calendars, standards and machine settings
 - [ ] 5.4 Daily job: mark today and yesterday for every active machine, so open sessions age into `NO_OUT_TIME`
 
 **6. API**
-- [ ] 6.1 Machine and date parameters in `service/ports.go`; `repository/postgres`
+- [x] 6.1 Machine and date parameters in `service/ports.go`; `repository/postgres`
 - [ ] 6.2 `POST /api/v1/admin/sync` (admin) and `POST /api/v1/sync/requests` (range limit, per-user rate limit), `GET` status; return missing days with dashboard data
 - [ ] 6.3 Add `RatedRunMin` to `domain.DailyRecord`, `oee` and `types.ts`
 - [ ] 6.4 U04 reads modes (A) and (B); add `erp_row_id` to A01 rows and CSV

@@ -56,8 +56,8 @@ type MachineDay struct {
 
 // DailyRecord adapts a snapshot row to the existing internal/oee calculations.
 // Only a COMPLETE day offers a Q result. A day without telemetry contributes no
-// time to A and P. Until DailyRecord gains a rated-run field, oee divides
-// IdealMin by RunMin; see the plan's checklist.
+// time to A and P. P divides IdealMin by RatedRunMin, so output without a
+// standard cycle time does not lower it.
 func (m MachineDay) DailyRecord() domain.DailyRecord {
 	r := domain.DailyRecord{
 		Date:    m.Day.Date,
@@ -72,7 +72,11 @@ func (m MachineDay) DailyRecord() domain.DailyRecord {
 		r.PlannedMin, r.OTMin = m.Calendar.PlannedMin, m.Calendar.OTMin
 		r.ERPMin, r.RunMin, r.StopMin = m.Timeline.ERPMin, m.Timeline.RunMin, m.Timeline.StopMin
 		r.IdealMin = m.IdealMin
+		rated := m.RatedRunMin
+		r.RatedRunMin = &rated
 	}
+	covered := int(m.QCCoveredQty)
+	r.QCCoveredQty = &covered
 	switch m.QCState {
 	case DayComplete:
 		if m.FeedQty != nil && m.NGQty != nil {

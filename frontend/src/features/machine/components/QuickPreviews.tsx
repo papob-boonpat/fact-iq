@@ -93,7 +93,7 @@ export function QuickPreviews({ previews }: { previews: Previews }) {
         <PreviewCard to="/u01" code="U01" title="3 คนที่เทียบมาตรฐานต่ำสุด">
           <div className="space-y-3 text-[13px]">
             {previews.u01_bottom3.map((operator) => (
-              <div key={operator.operator_id} className="flex items-center gap-3">
+              <div key={operator.row_key} className="flex items-center gap-3">
                 <span className="w-32 shrink-0 truncate">{operator.name}</span>
                 <div aria-hidden="true" className="h-2 flex-1 rounded-full bg-line">
                   <div

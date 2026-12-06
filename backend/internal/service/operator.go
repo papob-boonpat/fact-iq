@@ -22,7 +22,9 @@ func NewOperators(repo OperatorRepository) *Operators {
 // List returns operator performance (best first) and per-operator quality,
 // masked according to the viewer's permissions.
 func (s *Operators) List(ctx context.Context, filter domain.OperatorFilter, viewer domain.User) (domain.U01OperatorsResponse, error) {
-	records, err := s.repo.Operators(ctx)
+	// The repository is asked for every machine so that the filter options
+	// always reflect the unfiltered data set.
+	records, err := s.repo.Operators(ctx, "")
 	if err != nil {
 		return domain.U01OperatorsResponse{}, fmt.Errorf("load operators: %w", err)
 	}
@@ -42,7 +44,12 @@ func (s *Operators) List(ctx context.Context, filter domain.OperatorFilter, view
 		}
 		name := privacy.MaskThaiName(op.Name, viewer.CanViewPII)
 		ppm, std := oee.OperatorRates(op.Qty, op.IdealMin, op.WorkMin)
+		// "% of standard" compares with the time on rated parts only.
+		if op.RatedWorkMin != nil {
+			_, std = oee.OperatorRates(op.Qty, op.IdealMin, *op.RatedWorkMin)
+		}
 		metrics = append(metrics, domain.OperatorMetric{
+			RowKey:       op.Key(),
 			OperatorID:   op.ID,
 			Name:         name,
 			Rounds:       op.Rounds,
@@ -53,14 +60,19 @@ func (s *Operators) List(ctx context.Context, filter domain.OperatorFilter, view
 			Lots:         op.Lots,
 			Machine:      op.Machine,
 			SKU:          op.SKU,
+			Process:      op.Process,
 		})
 		quality = append(quality, domain.OperatorQualityRow{
+			RowKey:         op.Key(),
 			OperatorID:     op.ID,
 			Name:           name,
 			SoloQualityPct: op.SoloQ,
 			SoloLotCount:   op.SoloLots,
 			EstQualityPct:  op.EstQ,
 			SharedLotCount: op.SharedLots,
+			SKU:            op.SKU,
+			Process:        op.Process,
+			Machine:        op.Machine,
 		})
 	}
 

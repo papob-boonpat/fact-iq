@@ -8,7 +8,7 @@ const (
 WITH ws AS (
   SELECT lot_no, coalesce(part_no,'') AS part_no, coalesce(process_name,'') AS process_name,
          min(started_date) AS first_date, max(started_date) AS last_date
-  FROM erp_raw_work_sessions
+  FROM erp.erp_raw_work_sessions
   WHERE lot_no = ANY($1) AND NOT is_deleted
   GROUP BY 1,2,3
 ), qr AS (
@@ -21,7 +21,7 @@ WITH ws AS (
          (array_agg(defect_name ORDER BY ng_qty DESC NULLS LAST, defect_name)
             FILTER (WHERE defect_name IS NOT NULL AND ng_qty > 0))[1] AS main_defect,
          min(recorded_on) AS first_recorded_on, max(recorded_on) AS last_recorded_on
-  FROM erp_raw_quality_results
+  FROM erp.erp_raw_quality_results
   WHERE lot_no = ANY($1) AND NOT is_deleted
   GROUP BY 1,2,3
 ), merged AS (
@@ -33,7 +33,7 @@ WITH ws AS (
                             main_defect, first_recorded_on, last_recorded_on FROM qr) qr
     ON qr.l = ws.lot_no AND qr.p = ws.part_no AND qr.pr = ws.process_name
 )
-INSERT INTO lot_quality_summaries
+INSERT INTO oee.lot_quality_summaries
   (lot_no, part_no, process_name, q_status, feed_qty, ng_qty, defect_rows, main_defect,
    feed_conflict, ng_incomplete, ng_over_feed, first_recorded_on, last_recorded_on,
    first_production_date, last_production_date)
@@ -59,17 +59,17 @@ ON CONFLICT (lot_no, part_no, process_name) DO UPDATE SET
 	// $1 lot numbers. Run after UpsertLotQualitySQL in the same transaction to
 	// drop groups that no longer exist in Layer 1.
 	DeleteStaleLotQualitySQL = `
-DELETE FROM lot_quality_summaries WHERE lot_no = ANY($1) AND computed_at < now()`
+DELETE FROM oee.lot_quality_summaries WHERE lot_no = ANY($1) AND computed_at < now()`
 
 	// $1 from, $2 to. Lots to re-query for late QC results.
 	PendingQCLotsSQL = `
-SELECT DISTINCT lot_no FROM lot_quality_summaries
+SELECT DISTINCT lot_no FROM oee.lot_quality_summaries
 WHERE q_status = 'PENDING_QC' AND last_production_date BETWEEN $1 AND $2`
 
 	// $1 cut-off date. Open issues are re-fetched so that a late fix in TodayERP
 	// is picked up after the 7-day session window has passed.
 	OpenIssueDaysSQL = `
 SELECT DISTINCT machine_code, (started_at AT TIME ZONE 'Asia/Bangkok')::date
-FROM a01_audit_issues
+FROM oee.a01_audit_issues
 WHERE status = 'OPEN' AND source_table = 'erp_raw_work_sessions' AND started_at >= $1`
 )

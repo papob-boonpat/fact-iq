@@ -82,6 +82,8 @@ export interface GanttSegment {
 }
 
 export interface OperatorMetric {
+  /** One row per operator, part, process and machine. */
+  row_key: string;
   operator_id: string;
   name: string;
   rounds: number;
@@ -92,6 +94,7 @@ export interface OperatorMetric {
   lots: number;
   machine: string;
   sku: string;
+  process: string;
 }
 
 export interface QuickPreviews {
@@ -169,12 +172,16 @@ export interface M03ComparisonResponse {
 }
 
 export interface OperatorQualityRow {
+  row_key: string;
   operator_id: string;
   name: string;
   solo_quality_pct: number | null;
   solo_lot_count: number;
   est_quality_pct: number | null;
   shared_lot_count: number;
+  sku: string;
+  process: string;
+  machine: string;
 }
 
 export interface U01OperatorsResponse {

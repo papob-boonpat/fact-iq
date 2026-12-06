@@ -30,7 +30,7 @@ const MONTHS = [
 ];
 
 const DEV_RULES = [
-  'ส่งออกครั้งละ 1 เดือน (ยกเว้นผลงานรายพนักงาน ซึ่งเป็นยอดรวมทั้งช่วง) · ตัวอย่างและไฟล์ CSV ใช้ข้อมูลที่กรองชุดเดียวกัน พร้อม UTF-8 BOM สำหรับเปิดใน Excel',
+  'ส่งออกครั้งละ 1 เดือน (ยกเว้นผลงานรายพนักงาน ซึ่งเป็นยอดรวมทั้งช่วง) · ตัวอย่าง ไฟล์ Excel และไฟล์ CSV ใช้ข้อมูลที่กรองชุดเดียวกัน (CSV มี UTF-8 BOM สำหรับเปิดใน Excel)',
   'เมื่อ q_status = “รอผล QC” คอลัมน์ quality และ oee จะเว้นว่างไว้ (ไม่ใส่ 0 หรือ 100%) แต่ยังคงส่งออก oee_ap (A × P)',
   'เดือนที่ไม่มีข้อมูลจะแสดงข้อความแจ้งเตือนและปิดปุ่มดาวน์โหลด',
 ];
@@ -127,11 +127,13 @@ function ReportContent({
   // While the next dataset loads, data still describes the previous one.
   const ignoresMonth = !data.monthly && data.dataset === selection.dataset;
 
-  const download = async () => {
+  const download = async (format: 'csv' | 'xlsx') => {
     setDownloading(true);
     setDownloadError('');
     try {
-      await downloadFile(endpoints.reportExport(selection.dataset, selection.month), data.filename);
+      // The server names the CSV; the Excel file keeps the name with its own extension.
+      const filename = format === 'xlsx' ? data.filename.replace(/\.csv$/, '.xlsx') : data.filename;
+      await downloadFile(endpoints.reportExport(selection.dataset, selection.month, format), filename);
     } catch (cause) {
       setDownloadError(cause instanceof Error ? cause.message : 'ไม่สามารถดาวน์โหลดไฟล์ได้');
     } finally {
@@ -167,11 +169,20 @@ function ReportContent({
           <button
             type="button"
             disabled={!canExport || isEmpty || isLoading || downloading}
-            onClick={download}
+            onClick={() => download('xlsx')}
             className="inline-flex h-11 items-center gap-2 rounded-[10px] bg-brand px-[18px] text-sm font-semibold text-white transition hover:bg-brand-dark disabled:cursor-not-allowed disabled:bg-line disabled:text-muted"
           >
             <Download className="h-4 w-4" />
-            ดาวน์โหลด CSV (Excel)
+            ดาวน์โหลด Excel (.xlsx)
+          </button>
+          <button
+            type="button"
+            disabled={!canExport || isEmpty || isLoading || downloading}
+            onClick={() => download('csv')}
+            className="inline-flex h-11 items-center gap-2 rounded-[10px] border border-line bg-white px-[18px] text-sm font-semibold text-ink-2 transition hover:bg-bg disabled:cursor-not-allowed disabled:text-muted"
+          >
+            <Download className="h-4 w-4" />
+            ดาวน์โหลด CSV
           </button>
         </div>
 

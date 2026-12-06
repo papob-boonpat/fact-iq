@@ -20,9 +20,28 @@ func NewMachines(repo MachineRepository) *Machines {
 	return &Machines{repo: repo}
 }
 
+// Resolve returns the machine a request is about: code when given and known,
+// otherwise the default machine.
+func (s *Machines) Resolve(ctx context.Context, code string) (string, error) {
+	codes, err := s.repo.MachineCodes(ctx)
+	if err != nil {
+		return "", fmt.Errorf("load machines: %w", err)
+	}
+	if len(codes) == 0 {
+		return "", errors.New("no machines configured")
+	}
+	if code == "" {
+		return codes[0], nil
+	}
+	if !slices.Contains(codes, code) {
+		return "", &domain.InputError{Field: "machine", Message: "ไม่รู้จักเครื่องที่เลือก"}
+	}
+	return code, nil
+}
+
 // Detail returns the daily view (M02). An empty date selects the default day;
 // any other date must be one of the days that have a timeline.
-func (s *Machines) Detail(ctx context.Context, date string, viewer domain.User) (domain.M02DetailResponse, error) {
+func (s *Machines) Detail(ctx context.Context, machine, date string, viewer domain.User) (domain.M02DetailResponse, error) {
 	var none domain.M02DetailResponse
 	if date != "" {
 		if err := domain.ValidateDate(date); err != nil {
@@ -30,16 +49,20 @@ func (s *Machines) Detail(ctx context.Context, date string, viewer domain.User) 
 		}
 	}
 
-	records, err := s.repo.DailyRecords(ctx)
+	records, err := s.repo.DailyRecords(ctx, machine)
 	if err != nil {
 		return none, fmt.Errorf("load daily records: %w", err)
 	}
-	dates, err := s.repo.TimelineDates(ctx)
+	dates, err := s.repo.TimelineDates(ctx, machine)
 	if err != nil {
 		return none, fmt.Errorf("load timeline dates: %w", err)
 	}
 	if len(dates) == 0 {
-		return none, errors.New("no timeline dates available")
+		// A machine with no recorded days yet is an empty page, not a fault.
+		return domain.M02DetailResponse{
+			AvailableDates: []string{}, KPIs: []domain.KPICard{}, MachineRow: []domain.GanttSegment{},
+			ERPRow: []domain.GanttSegment{}, ERPScans: []domain.ERPScanRow{}, Pareto: []domain.ParetoReason{},
+		}, nil
 	}
 
 	if date == "" {
@@ -53,18 +76,18 @@ func (s *Machines) Detail(ctx context.Context, date string, viewer domain.User) 
 		return none, fmt.Errorf("daily record %s: %w", date, domain.ErrNotFound)
 	}
 
-	timeline, err := s.repo.Timeline(ctx, record.Date)
+	timeline, err := s.repo.Timeline(ctx, machine, record.Date)
 	if err != nil {
 		return none, fmt.Errorf("load timeline: %w", err)
 	}
-	scans, err := s.repo.ERPScans(ctx, record.Date)
+	scans, err := s.repo.ERPScans(ctx, machine, record.Date)
 	if err != nil {
 		return none, fmt.Errorf("load ERP scans: %w", err)
 	}
 	for i := range scans {
 		scans[i].Operator = privacy.MaskThaiName(scans[i].Operator, viewer.CanViewPII)
 	}
-	pareto, err := s.repo.ParetoReasons(ctx)
+	pareto, err := s.repo.ParetoReasons(ctx, machine)
 	if err != nil {
 		return none, fmt.Errorf("load stop reasons: %w", err)
 	}
@@ -106,8 +129,8 @@ func (s *Machines) Detail(ctx context.Context, date string, viewer domain.User) 
 }
 
 // Comparison returns ERP time versus machine run time (M03).
-func (s *Machines) Comparison(ctx context.Context) (domain.M03ComparisonResponse, error) {
-	monthly, err := s.repo.MonthlyComparison(ctx)
+func (s *Machines) Comparison(ctx context.Context, machine string) (domain.M03ComparisonResponse, error) {
+	monthly, err := s.repo.MonthlyComparison(ctx, machine)
 	if err != nil {
 		return domain.M03ComparisonResponse{}, fmt.Errorf("load monthly comparison: %w", err)
 	}

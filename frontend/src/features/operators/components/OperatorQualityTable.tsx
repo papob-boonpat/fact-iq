@@ -7,12 +7,18 @@ import { DataTable, type Column } from '@/shared/ui/DataTable';
 const COLUMNS: Column<OperatorQualityRow>[] = [
   { key: 'name', header: 'พนักงาน', className: 'font-medium', render: (q) => q.name },
   {
+    key: 'sku',
+    header: 'สินค้า / เครื่อง',
+    className: 'text-ink-2',
+    render: (q) => [q.sku, q.process, q.machine].filter(Boolean).join(' · ') || '-',
+  },
+  {
     key: 'solo',
     header: '(ก) เฉพาะ Lot ที่ทำคนเดียว',
     align: 'right',
     render: (q) =>
       q.solo_quality_pct === null ? (
-        <span className="text-[13px] text-muted">- (ไม่มี Lot ทำเดี่ยว)</span>
+        <span className="text-[13px] text-muted">ไม่มี Lot คนเดียวที่มีผล QC</span>
       ) : (
         <span className="font-semibold">{`${formatPct(q.solo_quality_pct)} (${q.solo_lot_count} Lot)`}</span>
       ),
@@ -34,7 +40,7 @@ export function OperatorQualityTable({ rows }: { rows: OperatorQualityRow[] }) {
         <CardTitle code="U04">คุณภาพรายคน — 2 วิธีที่รอเลือก</CardTitle>
         <StatusPill tone="amber">รอผู้บริหารเลือกวิธี</StatusPill>
       </div>
-      <DataTable columns={COLUMNS} rows={rows} rowKey={(q) => q.operator_id} />
+      <DataTable columns={COLUMNS} rows={rows} rowKey={(q) => q.row_key} />
     </Card>
   );
 }

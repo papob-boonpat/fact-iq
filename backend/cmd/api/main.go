@@ -17,7 +17,10 @@ import (
 	"factiq/internal/config"
 	"factiq/internal/httpapi"
 	"factiq/internal/repository/memory"
+	"factiq/internal/repository/postgres"
 	"factiq/internal/service"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const shutdownTimeout = 10 * time.Second
@@ -53,7 +56,22 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
-	handler, err := newHandler(cfg, logger)
+	data := dataStore(memory.NewStore())
+	if cfg.DataStore == config.DataStorePostgres {
+		pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+		if err != nil {
+			return errors.New("open database pool: check DATABASE_URL")
+		}
+		defer pool.Close()
+		if err := pool.Ping(ctx); err != nil {
+			// The error can echo the connection string, so it is not wrapped.
+			return errors.New("database not reachable: check DATABASE_URL, user, password and host")
+		}
+		data = postgres.New(pool, config.TargetMachines())
+		logger.Info("serving dashboard data from PostgreSQL")
+	}
+
+	handler, err := newHandlerWith(cfg, logger, data)
 	if err != nil {
 		return err
 	}
@@ -92,8 +110,22 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	return nil
 }
 
-// newHandler is the composition root: it wires storage, use cases and transport.
+// dataStore is everything the dashboard reads; the demo store and the
+// PostgreSQL store both provide it.
+type dataStore interface {
+	service.MachineRepository
+	service.OperatorRepository
+	service.QualityRepository
+}
+
+// newHandler serves the demo data.
 func newHandler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
+	return newHandlerWith(cfg, logger, memory.NewStore())
+}
+
+// newHandlerWith is the composition root: it wires storage, use cases and
+// transport. Accounts always come from the demo store.
+func newHandlerWith(cfg config.Config, logger *slog.Logger, data dataStore) (http.Handler, error) {
 	// The only data store so far holds demo data and accounts whose password is
 	// public, so production must opt in explicitly.
 	if cfg.IsProduction() {
@@ -105,21 +137,21 @@ func newHandler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 	if len(cfg.TrustedProxies) > 0 {
 		logger.Info("trusting X-Forwarded-For from proxies", "proxies", cfg.TrustedProxies)
 	}
-	store := memory.NewStore()
+	accounts := memory.NewStore()
 	tokens := auth.NewTokenManager(cfg.JWTSecret, cfg.TokenTTL)
 
-	machines := service.NewMachines(store)
-	operators := service.NewOperators(store)
-	quality := service.NewQuality(store)
+	machines := service.NewMachines(data)
+	operators := service.NewOperators(data)
+	quality := service.NewQuality(data)
 
 	return httpapi.NewRouter(httpapi.Options{
 		Services: httpapi.Services{
-			Auth:      service.NewAuth(store, tokens),
-			Overview:  service.NewOverview(store, machines, operators, quality),
+			Auth:      service.NewAuth(accounts, tokens),
+			Overview:  service.NewOverview(data, machines, operators, quality),
 			Machines:  machines,
 			Operators: operators,
 			Quality:   quality,
-			Reports:   service.NewReports(store, operators, quality),
+			Reports:   service.NewReports(data, operators, quality),
 		},
 		Tokens: tokens,
 		// Production is served over HTTPS; development runs on plain HTTP.

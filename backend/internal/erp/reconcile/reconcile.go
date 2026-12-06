@@ -19,6 +19,13 @@ const (
 	QCOutOfRange QCState = "OUT_OF_RANGE" // no QC after PendingLookback
 )
 
+// Bangkok is the business time zone. Thailand has no daylight saving, so a
+// fixed offset is exact and needs no tzdata in the container.
+var Bangkok = time.FixedZone("Asia/Bangkok", 7*60*60)
+
+// DateOf is the Asia/Bangkok business date (YYYY-MM-DD) of t.
+func DateOf(t time.Time) string { return t.In(Bangkok).Format(time.DateOnly) }
+
 // PendingLookback is how long a lot without QC results keeps being re-queried.
 const PendingLookback = 60 * 24 * time.Hour
 
@@ -67,6 +74,13 @@ type StateInterval struct {
 	State string // RUN, STOP or UNKNOWN
 }
 
+// PartStandard is one row of core.part_standards.
+type PartStandard struct {
+	PartNo, ProcessName, MachineCode string // MachineCode "" applies to any machine
+	ValidFrom                        string // YYYY-MM-DD
+	StdCTMin                         float64
+}
+
 // Issue is one A01 finding, pointing at the ERP row to fix.
 type Issue struct {
 	Type          domain.IssueType
@@ -105,8 +119,11 @@ type Input struct {
 	// MachineSessions (those included). They feed quality allocation.
 	LotSessions []Session
 	// Plans are all plan rows of those lots.
-	Plans  []Plan
-	States []StateInterval // this machine only
+	Plans []Plan
+	// PartStandards are the standard cycle times of the parts in LotSessions,
+	// valid on or before the day.
+	PartStandards []PartStandard
+	States        []StateInterval // this machine only
 }
 
 // LotQuality is one row of lot_quality_summaries.
@@ -169,6 +186,7 @@ type ProductionLot struct {
 	SessionCount   int
 	UnclosedCount  int
 	FinishQty      *int64
+	RatedQty       int64 // output of closed sessions of a lot that has a standard
 	Time           TimeShare
 	RatedRunMin    float64
 	StdCTMin       *float64
@@ -184,7 +202,7 @@ type ProductionLot struct {
 // Standards resolves the standard cycle time, preferring the most specific
 // part_standards entry valid on date, then the plan row's own value.
 type Standards interface {
-	StdCTMin(key LotKey, machineCode, date string, plans []Plan) *float64
+	StdCTMin(entries []PartStandard, key LotKey, machineCode, date string, plans []Plan) *float64
 }
 
 type LotConsolidator interface {

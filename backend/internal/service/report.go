@@ -30,20 +30,28 @@ func NewReports(machines MachineRepository, operators *Operators, quality *Quali
 // the viewer's permissions. An empty dataset or month selects the default. A
 // month without records yields no rows; datasets that are not monthly ignore the
 // month, though it must still be well formed.
-func (s *Reports) Build(ctx context.Context, dataset, month string, viewer domain.User) (domain.R01ReportResponse, error) {
+func (s *Reports) Build(ctx context.Context, machineCode, dataset, month string, viewer domain.User) (domain.R01ReportResponse, error) {
 	var none domain.R01ReportResponse
 	selected := domain.Dataset(cmp.Or(dataset, string(domain.DatasetOEEDaily)))
 	if !selected.Known() {
 		return none, &domain.InputError{Field: "dataset", Message: "ไม่รู้จักชุดข้อมูลที่เลือก"}
 	}
-	month = cmp.Or(month, defaultReportMonth)
-	if err := domain.ValidateMonth(month); err != nil {
-		return none, err
+	if month != "" {
+		if err := domain.ValidateMonth(month); err != nil {
+			return none, err
+		}
 	}
 
-	machine, err := s.machines.Machine(ctx)
+	machine, err := s.machines.Machine(ctx, machineCode)
 	if err != nil {
 		return none, fmt.Errorf("load machine: %w", err)
+	}
+	if month == "" {
+		records, err := s.machines.DailyRecords(ctx, machineCode)
+		if err != nil {
+			return none, fmt.Errorf("load daily records: %w", err)
+		}
+		month = pickMonth("", defaultReportMonth, records)
 	}
 
 	resp := domain.R01ReportResponse{Dataset: selected, Month: month, Monthly: selected.Monthly()}
@@ -55,15 +63,15 @@ func (s *Reports) Build(ctx context.Context, dataset, month string, viewer domai
 
 	switch selected {
 	case domain.DatasetOEEDaily:
-		err = s.oeeDaily(ctx, &resp)
+		err = s.oeeDaily(ctx, machine.Code, &resp)
 	case domain.DatasetERPScans:
 		err = s.erpScans(ctx, &resp, machine.Code, viewer)
 	case domain.DatasetOperators:
-		err = s.operatorTotals(ctx, &resp, viewer)
+		err = s.operatorTotals(ctx, machine.Code, &resp, viewer)
 	case domain.DatasetDataIssues:
-		err = s.dataIssues(ctx, &resp, viewer)
+		err = s.dataIssues(ctx, machine.Code, &resp, viewer)
 	case domain.DatasetQCLots:
-		err = s.qcLots(ctx, &resp)
+		err = s.qcLots(ctx, machine.Code, &resp)
 	default:
 		err = fmt.Errorf("no builder for dataset %q", selected)
 	}
@@ -76,8 +84,8 @@ func (s *Reports) Build(ctx context.Context, dataset, month string, viewer domai
 	return resp, nil
 }
 
-func (s *Reports) oeeDaily(ctx context.Context, resp *domain.R01ReportResponse) error {
-	records, err := s.machines.DailyRecords(ctx)
+func (s *Reports) oeeDaily(ctx context.Context, machineCode string, resp *domain.R01ReportResponse) error {
+	records, err := s.machines.DailyRecords(ctx, machineCode)
 	if err != nil {
 		return fmt.Errorf("load daily records: %w", err)
 	}
@@ -102,7 +110,7 @@ func (s *Reports) oeeDaily(ctx context.Context, resp *domain.R01ReportResponse) 
 // erpScans reads only the days that have scan data: the repository's answer for
 // any other date is not that day's data.
 func (s *Reports) erpScans(ctx context.Context, resp *domain.R01ReportResponse, mcCode string, viewer domain.User) error {
-	dates, err := s.machines.TimelineDates(ctx)
+	dates, err := s.machines.TimelineDates(ctx, mcCode)
 	if err != nil {
 		return fmt.Errorf("load timeline dates: %w", err)
 	}
@@ -113,7 +121,7 @@ func (s *Reports) erpScans(ctx context.Context, resp *domain.R01ReportResponse, 
 		if !inMonth(date, resp.Month) {
 			continue
 		}
-		scans, err := s.machines.ERPScans(ctx, date)
+		scans, err := s.machines.ERPScans(ctx, mcCode, date)
 		if err != nil {
 			return fmt.Errorf("load ERP scans for %s: %w", date, err)
 		}
@@ -129,26 +137,26 @@ func (s *Reports) erpScans(ctx context.Context, resp *domain.R01ReportResponse, 
 	return nil
 }
 
-func (s *Reports) operatorTotals(ctx context.Context, resp *domain.R01ReportResponse, viewer domain.User) error {
-	list, err := s.operators.List(ctx, domain.OperatorFilter{}, viewer)
+func (s *Reports) operatorTotals(ctx context.Context, machineCode string, resp *domain.R01ReportResponse, viewer domain.User) error {
+	list, err := s.operators.List(ctx, domain.OperatorFilter{Machine: machineCode}, viewer)
 	if err != nil {
 		return err
 	}
 	quality := make(map[string]domain.OperatorQualityRow, len(list.Quality))
 	for _, q := range list.Quality {
-		quality[q.OperatorID] = q
+		quality[q.RowKey] = q
 	}
 	rows := make([]operatorRow, 0, len(list.Operators))
 	for _, metric := range list.Operators {
-		rows = append(rows, operatorRow{OperatorMetric: metric, quality: quality[metric.OperatorID]})
+		rows = append(rows, operatorRow{OperatorMetric: metric, quality: quality[metric.RowKey]})
 	}
 	resp.Note = "ผลงานรายพนักงานเป็นยอดรวมทั้งช่วง ไม่แยกรายเดือน — ตัวเลือกเดือนไม่มีผล"
 	tabulate(resp, operatorColumns, rows)
 	return nil
 }
 
-func (s *Reports) dataIssues(ctx context.Context, resp *domain.R01ReportResponse, viewer domain.User) error {
-	issues, err := s.quality.Issues(ctx, "", viewer)
+func (s *Reports) dataIssues(ctx context.Context, machineCode string, resp *domain.R01ReportResponse, viewer domain.User) error {
+	issues, err := s.quality.Issues(ctx, machineCode, "", viewer)
 	if err != nil {
 		return err
 	}
@@ -161,8 +169,8 @@ func (s *Reports) dataIssues(ctx context.Context, resp *domain.R01ReportResponse
 	return nil
 }
 
-func (s *Reports) qcLots(ctx context.Context, resp *domain.R01ReportResponse) error {
-	status, err := s.quality.QCStatus(ctx)
+func (s *Reports) qcLots(ctx context.Context, machineCode string, resp *domain.R01ReportResponse) error {
+	status, err := s.quality.QCStatus(ctx, machineCode)
 	if err != nil {
 		return err
 	}

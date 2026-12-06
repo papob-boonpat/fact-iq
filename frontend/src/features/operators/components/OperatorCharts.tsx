@@ -22,7 +22,7 @@ export function OperatorCharts({ operators }: { operators: OperatorMetric[] }) {
         <CardTitle code="U02">ชิ้นต่อนาที</CardTitle>
         <BarList
           items={operators.map((op) => ({
-            key: op.operator_id,
+            key: op.row_key,
             label: op.name,
             value: op.pieces_per_min,
             display: op.pieces_per_min?.toFixed(2) ?? '—',
@@ -38,7 +38,7 @@ export function OperatorCharts({ operators }: { operators: OperatorMetric[] }) {
           items={operators.map((op) => {
             const style = op.std_pct === null ? undefined : BAND_STYLES[standardBand(op.std_pct)];
             return {
-              key: op.operator_id,
+              key: op.row_key,
               label: op.name,
               value: op.std_pct,
               display: formatPct(op.std_pct),

@@ -43,6 +43,7 @@ In development the Go programs load the nearest `.env` (working directory or a p
 | `CORS_ORIGIN` | API | local dev origins | Comma-separated exact origins (`scheme://host[:port]`). A bare `*`, a missing scheme or a trailing slash stops startup; a wildcard such as `https://*.example.com` starts but never lets a `POST` through. Required in production; set it to the app's own address |
 | `ALLOW_DEMO_DATA` | API | `false` | See [Production](#production) |
 | `TRUSTED_PROXIES` | API | none | See [Behind a reverse proxy](#behind-a-reverse-proxy) |
+| `DATA_STORE` | API | `memory` | `memory` serves the built-in demo data; `postgres` reads the `core`/`erp`/`iot`/`oee` tables through `DATABASE_URL`. Accounts stay the demo ones either way. Most endpoints take an optional `machine` query parameter (default: first active machine); `GET /api/v1/r01/export` also takes `format=csv` (default) or `xlsx` |
 | `API_PROXY_TARGET` | Vite dev/preview | `http://localhost:8080` | |
 | `VITE_DEMO_LOGIN` | Frontend build | off | Only `true` shows the demo login in a build; `npm run dev` shows it without this. Read from the shell or `frontend/.env*` |
 

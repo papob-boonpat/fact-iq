@@ -31,5 +31,6 @@ export const endpoints = {
   qcStatus: () => endpoint<A02QCStatusResponse>('/a02/qc-status'),
   report: (dataset: ReportDataset, month: string) =>
     endpoint<R01ReportResponse>('/r01/report', { dataset, month }),
-  reportExport: (dataset: ReportDataset, month: string) => endpoint('/r01/export', { dataset, month }),
+  reportExport: (dataset: ReportDataset, month: string, format: 'csv' | 'xlsx' = 'csv') =>
+    endpoint('/r01/export', { dataset, month, format }),
 };

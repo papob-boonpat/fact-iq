@@ -19,11 +19,11 @@ func NewQuality(repo QualityRepository) *Quality {
 // Issues returns the data-issue list (A01), optionally filtered by type, with
 // operator names masked according to the viewer's permissions. An empty type or
 // domain.FilterAll lists every type.
-func (s *Quality) Issues(ctx context.Context, issueType string, viewer domain.User) (domain.A01IssuesResponse, error) {
+func (s *Quality) Issues(ctx context.Context, machine, issueType string, viewer domain.User) (domain.A01IssuesResponse, error) {
 	if issueType != "" && issueType != domain.FilterAll && !domain.IssueType(issueType).Known() {
 		return domain.A01IssuesResponse{}, &domain.InputError{Field: "issue_type", Message: "ไม่รู้จักประเภทประเด็นที่เลือก"}
 	}
-	data, err := s.repo.DataIssues(ctx)
+	data, err := s.repo.DataIssues(ctx, machine)
 	if err != nil {
 		return domain.A01IssuesResponse{}, fmt.Errorf("load data issues: %w", err)
 	}
@@ -40,8 +40,8 @@ func (s *Quality) Issues(ctx context.Context, issueType string, viewer domain.Us
 }
 
 // QCStatus returns the per-lot QC status (A02).
-func (s *Quality) QCStatus(ctx context.Context) (domain.A02QCStatusResponse, error) {
-	data, err := s.repo.QCStatus(ctx)
+func (s *Quality) QCStatus(ctx context.Context, machine string) (domain.A02QCStatusResponse, error) {
+	data, err := s.repo.QCStatus(ctx, machine)
 	if err != nil {
 		return domain.A02QCStatusResponse{}, fmt.Errorf("load QC status: %w", err)
 	}

@@ -24,6 +24,12 @@ type DailyRecord struct {
 	DefectQty  int      `json:"defect_qty"`
 	QCReadyQty int      `json:"qc_ready_qty"`
 	QStatus    QCStatus `json:"q_status"`
+	// RatedRunMin is the run time on parts that have a standard cycle time, the
+	// denominator of P. nil means every run minute counts (the demo data).
+	RatedRunMin *float64 `json:"rated_run_min,omitempty"`
+	// QCCoveredQty is the output of the lots that have a QC result, the numerator
+	// of q_coverage. nil means QCReadyQty is used (the demo data).
+	QCCoveredQty *int `json:"qc_covered_qty,omitempty"`
 }
 
 // ComputedDailyOEE is the derived daily row used by M01, M02 and R01.

@@ -28,24 +28,24 @@ func NewOverview(repo MachineRepository, machines *Machines, operators *Operator
 
 // Get returns period KPIs, the daily bars of month and the preview cards. An
 // empty month selects the default; a month without records yields no bars.
-func (s *Overview) Get(ctx context.Context, month string, viewer domain.User) (domain.M01OverviewResponse, error) {
+func (s *Overview) Get(ctx context.Context, machineCode, month string, viewer domain.User) (domain.M01OverviewResponse, error) {
 	var none domain.M01OverviewResponse
-	if month == "" {
-		month = defaultOverviewMonth
-	}
-	if err := domain.ValidateMonth(month); err != nil {
-		return none, err
+	if month != "" {
+		if err := domain.ValidateMonth(month); err != nil {
+			return none, err
+		}
 	}
 
-	machine, err := s.repo.Machine(ctx)
+	machine, err := s.repo.Machine(ctx, machineCode)
 	if err != nil {
 		return none, fmt.Errorf("load machine: %w", err)
 	}
-	records, err := s.repo.DailyRecords(ctx)
+	records, err := s.repo.DailyRecords(ctx, machineCode)
 	if err != nil {
 		return none, fmt.Errorf("load daily records: %w", err)
 	}
-	previews, err := s.quickPreviews(ctx, records, viewer)
+	month = pickMonth(month, defaultOverviewMonth, records)
+	previews, err := s.quickPreviews(ctx, machineCode, records, viewer)
 	if err != nil {
 		return none, err
 	}
@@ -125,10 +125,10 @@ func summarizeByMonth(records []domain.DailyRecord) ([]string, []domain.MonthlyS
 
 // quickPreviews summarises the other screens using their own use cases, so the
 // preview figures cannot drift from the full pages.
-func (s *Overview) quickPreviews(ctx context.Context, records []domain.DailyRecord, viewer domain.User) (domain.QuickPreviews, error) {
+func (s *Overview) quickPreviews(ctx context.Context, machineCode string, records []domain.DailyRecord, viewer domain.User) (domain.QuickPreviews, error) {
 	var none domain.QuickPreviews
 
-	dates, err := s.repo.TimelineDates(ctx)
+	dates, err := s.repo.TimelineDates(ctx, machineCode)
 	if err != nil {
 		return none, fmt.Errorf("load timeline dates: %w", err)
 	}
@@ -136,7 +136,7 @@ func (s *Overview) quickPreviews(ctx context.Context, records []domain.DailyReco
 	if len(dates) > 0 {
 		record, _ := findByDate(records, dates[0])
 		day := oee.ComputeDaily(record)
-		timeline, err := s.repo.Timeline(ctx, dates[0])
+		timeline, err := s.repo.Timeline(ctx, machineCode, dates[0])
 		if err != nil {
 			return none, fmt.Errorf("load timeline: %w", err)
 		}
@@ -149,7 +149,7 @@ func (s *Overview) quickPreviews(ctx context.Context, records []domain.DailyReco
 		previews.M02Segments = timeline.MachineRow
 	}
 
-	comparison, err := s.machines.Comparison(ctx)
+	comparison, err := s.machines.Comparison(ctx, machineCode)
 	if err != nil {
 		return none, err
 	}
@@ -159,18 +159,21 @@ func (s *Overview) quickPreviews(ctx context.Context, records []domain.DailyReco
 		previews.M03Summary = fmt.Sprintf("ส่วนต่าง %s · %s vs %s นาที", m.MonthLabel, formatThousands(m.ERPMin), formatThousands(m.RunMin))
 	}
 
-	operators, err := s.operators.List(ctx, domain.OperatorFilter{}, viewer)
+	operators, err := s.operators.List(ctx, domain.OperatorFilter{Machine: machineCode}, viewer)
 	if err != nil {
 		return none, err
 	}
 	// Operators are sorted best first; show the weakest, lowest first.
 	bottom := make([]domain.OperatorMetric, 0, bottomOperatorCount)
+	// Operators without a percentage (no standard cycle time) are not "weakest".
 	for i := len(operators.Operators) - 1; i >= 0 && len(bottom) < bottomOperatorCount; i-- {
-		bottom = append(bottom, operators.Operators[i])
+		if operators.Operators[i].StdPct != nil {
+			bottom = append(bottom, operators.Operators[i])
+		}
 	}
 	previews.U01Bottom3 = bottom
 
-	issues, err := s.quality.Issues(ctx, domain.FilterAll, viewer)
+	issues, err := s.quality.Issues(ctx, machineCode, domain.FilterAll, viewer)
 	if err != nil {
 		return none, err
 	}
@@ -184,7 +187,7 @@ func (s *Overview) quickPreviews(ctx context.Context, records []domain.DailyReco
 		}
 	}
 
-	qc, err := s.quality.QCStatus(ctx)
+	qc, err := s.quality.QCStatus(ctx, machineCode)
 	if err != nil {
 		return none, err
 	}
@@ -192,4 +195,16 @@ func (s *Overview) quickPreviews(ctx context.Context, records []domain.DailyReco
 	previews.A02Pending = qc.PendingCount
 
 	return previews, nil
+}
+
+// pickMonth returns requested when given. Otherwise it is preferred if the
+// records cover it, else the latest month with records, else preferred.
+func pickMonth(requested, preferred string, records []domain.DailyRecord) string {
+	if requested != "" {
+		return requested
+	}
+	if len(records) == 0 || slices.ContainsFunc(records, func(r domain.DailyRecord) bool { return r.Month == preferred }) {
+		return preferred
+	}
+	return records[len(records)-1].Month
 }

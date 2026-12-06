@@ -1,6 +1,6 @@
 # แผนการพัฒนาโปรเจค FACT IQ (React + Go Architecture)
 
-เอกสารฉบับนี้วางแนวทางการพัฒนาระบบ **FACT IQ** โดยอ้างอิงตามแบบ **UI Prototype (`FactIQ prototype v0.2`)** และใช้ **React (TypeScript)** คู่กับ **Go (Golang)** เพื่อรองรับการขยายตัวจาก **2 เครื่องจักรในเฟส Pilot ไปสู่ 200 เครื่องจักรในอนาคต**
+เอกสารฉบับนี้วางแนวทางการพัฒนาระบบ **FACT IQ** โดยอ้างอิงตามแบบ **UI Prototype (`FactIQ prototype v0.2`)** และใช้ **React (TypeScript)** คู่กับ **Go (Golang)** เพื่อรองรับการขยายตัวจาก **2 เครื่องจักรในเฟส Pilot (`S-TW-21`, `S-CT-11`) ไปสู่ 200 เครื่องจักรในอนาคต**
 
 ---
 
@@ -8,54 +8,148 @@
 
 จากการวิเคราะห์ไฟล์ Design Prototype ทั้งหมด ระบบเน้น **Dark-Mode Data-Dense Industrial UI** (พื้นหลัง `#0a0e1a`, การ์ด `#131b2e`, เส้นขอบ `#1e293b`, สีหลัก Indigo `#6366f1`) และมีกราฟเฉพาะทาง (Gantt Timeline, Stacked/Grouped Bar, Pareto) จึงแนะนำ Tech Stack ฝั่ง Frontend ดังนี้:
 
-*   **Core UI & Styling:** **Tailwind CSS + shadcn/ui (Radix UI)**
-    *   *เหตุผล:* คุมสี Hex และ Border-radius ให้ตรงกับไฟล์ Design ได้ 100% โดยไม่ต้องฝืน Override สไตล์ของ Library ใหญ่ๆ และได้ Component พื้นฐาน (Select Dropdown, Tabs, Dialog/Drawer, Tooltip, Badge) ที่สมบูรณ์พร้อมใช้
-*   **Data Tables:** **TanStack Table (React Table v8)**
-    *   *เหตุผล:* รองรับตารางที่มีข้อมูลเยอะและหลายคอลัมน์ (เช่น A01, A02, R01, U01) จัดการ Sorting, Filtering และ Tabular Numbers (`tabular-nums`) ได้ลื่นไหลเมื่อข้อมูลขยายเป็น 200 เครื่อง
-*   **Charts & Custom Timeline:** **Recharts** (หรือ **Apache ECharts**) + **Custom SVG/Tailwind Gantt Bar**
-    *   *เหตุผล:* ใช้ Recharts/ECharts สำหรับกราฟแท่ง M01, M03 และกราฟแนวนอน U02, U03, Pareto ส่วนแถบเวลา **Gantt Timeline (เครื่อง vs ERP)** ในหน้า M02 แนะนำให้เขียนเป็น Custom React/Tailwind Component เพื่อให้คุมสีช่วงเวลา (`เดิน`, `หยุด`, `พัก/ไม่ทราบสถานะ`, `รอบสแกน ERP`) และ Tooltip ได้ตรงตามภาพ Design เป๊ะที่สุด
-*   **Icons & Fonts:** **Lucide React** + ฟอนต์ **IBM Plex Sans Thai** / **Inter** (รองรับตัวเลขแบบ Tabular)
+- **Core UI & Styling:** **Tailwind CSS + shadcn/ui (Radix UI)**
+  - _เหตุผล:_ คุมสี Hex และ Border-radius ให้ตรงกับไฟล์ Design ได้ 100% โดยไม่ต้องฝืน Override สไตล์ของ Library ใหญ่ๆ และได้ Component พื้นฐาน (Select Dropdown, Tabs, Dialog/Drawer, Tooltip, Badge) ที่สมบูรณ์พร้อมใช้
+- **Data Tables:** **TanStack Table (React Table v8)**
+  - _เหตุผล:_ รองรับตารางที่มีข้อมูลเยอะและหลายคอลัมน์ (เช่น A01, A02, R01, U01) จัดการ Sorting, Filtering และ Tabular Numbers (`tabular-nums`) ได้ลื่นไหลเมื่อข้อมูลขยายเป็น 200 เครื่อง
+- **Charts & Custom Timeline:** **Recharts** (หรือ **Apache ECharts**) + **Custom SVG/Tailwind Gantt Bar**
+  - _เหตุผล:_ ใช้ Recharts/ECharts สำหรับกราฟแท่ง M01, M03 และกราฟแนวนอน U02, U03, Pareto ส่วนแถบเวลา **Gantt Timeline (เครื่อง vs ERP)** ในหน้า M02 แนะนำให้เขียนเป็น Custom React/Tailwind Component เพื่อให้คุมสีช่วงเวลา (`เดิน`, `หยุด`, `พัก/ไม่ทราบสถานะ`, `รอบสแกน ERP`) และ Tooltip ได้ตรงตามภาพ Design เป๊ะที่สุด
+- **Icons & Fonts:** **Lucide React** + ฟอนต์ **IBM Plex Sans Thai** / **Inter** (รองรับตัวเลขแบบ Tabular)
 
 ---
 
 ## 2. รายการอ้างอิงไฟล์ Design Prototype (UI Screen References)
 
-| รหัสโมดูล | ชื่อหน้าจอในระบบ | ไฟล์ Design อ้างอิง | องค์ประกอบหลักตามแบบ Design |
-| :--- | :--- | :--- | :--- |
-| **Global** | **App Shell & Navigation** | *แสดงทุกหน้า (M01–R01)* | • **Top Bar:** โลโก้ FactIQ, ชื่อระบบ/เครื่อง/ช่วงวันที่, ปุ่ม "ออกจากระบบ"<br>• **Legend Strip:** ป้ายกำกับ `ข้อมูลจริง`, `จำลอง`, `สมมติ`, และข้อความแจ้งเตือน PDPA<br>• **Nav Tabs:** `M01 ภาพรวม OEE`, `M02 รายละเอียดเครื่อง`, `M03 ERP vs เครื่อง`, `U01 พนักงาน`, `A01 ข้อมูลต้องแก้`, `A02 สถานะ QC`, `R01 รายงาน`, `ถาม AI` |
-| **Auth** | **หน้าเข้าสู่ระบบ (Login)** | `Design: Login Page` | การ์ดกึ่งกลางจอ, โลโก้ FactIQ (by Insight AI), ช่อง ชื่อผู้ใช้ / รหัสผ่าน, ปุ่ม "เข้าสู่ระบบ" สี Indigo, ข้อความ "ข้อมูลสาธิต · เพื่อการนำเสนอเท่านั้น" |
-| **M01** | **ภาพรวม OEE** | `Design: M01 ภาพรวม OEE` | • 5 KPI Cards ด้านบน (`OEE เฉลี่ย`, `A`, `P`, `Q`, `วันที่เครื่องมีงาน`)<br>• กราฟแท่งรายวันแยกสี `A × P` กับ `OEE เต็ม` + สัญลักษณ์ `รอผล QC`<br>• ตารางสรุปรายเดือนพร้อม Badge สถานะ QC<br>• **Quick Preview Cards:** สรุปย่อ M02, M03, U01 (3 คนต่ำสุด), A01, A02 ที่คลิกไปหน้าเต็มได้ |
-| **M02** | **รายละเอียดเครื่อง (Gantt)** | `Design: M02 รายละเอียดเครื่อง` | • ตัวเลือกวัน + 5 KPI Cards ประจำวัน (`A`, `P`, `Q`, `นาทีเดิน/ตามแผน (OT)`, `ชิ้น (ERP)`)<br>• **Gantt Timeline:** แถว `เครื่อง` (เขียว=เดิน, แดง=หยุด, เทา=พัก) เทียบแถว `ERP` (ช่วงสแกน)<br>• ตาราง `รอบสแกนของวันนี้ (ERP)` และกราฟแนวนอน `เหตุหยุดเครื่องทั้งช่วง (Pareto)` |
-| **M03** | **ERP vs Machine Time** | `Design: M03 ERP vs เครื่อง` | • Grouped Bar Chart รายเดือนเปรียบเทียบ `นาทีที่ลงใน ERP` (ฟ้า) vs `นาทีเครื่องเดิน` (เขียว) พร้อมตัวเลข `ส่วนต่าง (%)` ด้านบน<br>• ตารางเปรียบเทียบรายเดือนและกล่องคำอธิบายวิธีอ่านผล |
-| **U01–U04** | **ประสิทธิภาพพนักงาน** | `Design: U01 พนักงาน` | • **U01:** ตารางภาพรวมรายคน (`รอบ`, `ชั่วโมง`, `ชิ้น`, `ชิ้น/นาที`, `เทียบมาตรฐาน %` สีเขียว/แดง, `Lot`, `เครื่อง`)<br>• **U02:** กราฟแท่งแนวนอน `ชิ้นต่อนาที` / **U03:** กราฟแท่งแนวนอน `เทียบมาตรฐาน (%)` พร้อมเส้นประ 100%<br>• **U04:** ตาราง `คุณภาพรายคน` แยก 2 คอลัมน์: `(ก) เฉพาะ Lot ที่ทำคนเดียว` และ `(ข) แบ่งตามสัดส่วนชิ้น — ประมาณการ` |
-| **A01** | **หลังบ้าน — ข้อมูลต้องแก้** | `Design: A01 ข้อมูลต้องแก้` | • 5 Summary Cards (`รายการทั้งหมด`, `ไม่มีรหัสเครื่อง`, `ไม่มีจำนวนและไม่มีหมายเหตุ`, `ยังไม่ใส่เวลาออก`, `ลงเวลาซ้อนบนเครื่องเดียว`, `JobNo ซ้ำในแผนผลิต`)<br>• Dropdown กรอง `รายการ` และตารางแสดง `ประเด็น`, `Lot`, `เครื่อง`, `พนักงาน`, `เริ่ม`, `รายละเอียด` |
-| **A02** | **หลังบ้าน — สถานะผล QC** | `Design: A02 สถานะผล QC ต่อ Lot` | • 3 Summary Cards (`นอกช่วงรายงาน QC ตัวอย่าง`, `รอผล QC จาก ERP`, `มีผล QC`)<br>• ตารางราย Lot (`Lot`, `สินค้า`, `ผลิต`, `ชิ้น`, `คน`, `สถานะ` Badge, `บันทึก QC`, `ช้า (วัน)`, `ของเสีย`, `Q`, `อาการหลัก`) |
-| **R01** | **รายงาน / ส่งออก** | `Design: R01 รายงาน` | • แถบเลือก `ชุดข้อมูล`, `เดือน`, และปุ่ม `ดาวน์โหลด CSV (Excel)`<br>• ตาราง Preview ข้อมูลรายวัน (`date`, `mc_code`, `planned_min`, `ot_min`, `erp_min`, `run_min`, `stop_min`, `qty`, `ideal_min`, `availability`, `performance`, `quality`, `q_coverage`, `oee`, `oee_ap`, `q_status`) |
+| รหัสโมดูล   | ชื่อหน้าจอในระบบ              | ไฟล์ Design อ้างอิง              | องค์ประกอบหลักตามแบบ Design และข้อตกลงล่าสุด                                                                                                                                                                                                                                                                                                                                                              |
+| :---------- | :---------------------------- | :------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Global**  | **App Shell & Navigation**    | _แสดงทุกหน้า (M01–R01)_          | • **Top Bar:** โลโก้ FactIQ, ชื่อระบบ/เครื่อง/ช่วงวันที่, ปุ่ม "ออกจากระบบ"<br>• **Legend Strip:** ป้ายกำกับ `ข้อมูลจริง`, `จำลอง`, `สมมติ`, และข้อความแจ้งเตือน PDPA (`ใช้ภายในเท่านั้น`)<br>• **Nav Tabs:** `M01 ภาพรวม OEE`, `M02 รายละเอียดเครื่อง`, `M03 ERP vs เครื่อง`, `U01 พนักงาน`, `A01 ข้อมูลต้องแก้`, `A02 สถานะ QC`, `R01 รายงาน`, `ถาม AI` _(แสดงป้าย "เร็วๆ นี้ — Phase 2" ในช่วง Pilot)_ |
+| **Auth**    | **หน้าเข้าสู่ระบบ (Login)**   | `Design: Login Page`             | การ์ดกึ่งกลางจอ, โลโก้ FactIQ (by Insight AI), ช่อง ชื่อผู้ใช้ / รหัสผ่าน, ปุ่ม "เข้าสู่ระบบ" สี Indigo, ข้อความ "ข้อมูลสาธิต · เพื่อการนำเสนอเท่านั้น"                                                                                                                                                                                                                                                   |
+| **M01**     | **ภาพรวม OEE**                | `Design: M01 ภาพรวม OEE`         | • 5 KPI Cards ด้านบน (`OEE เฉลี่ย`, `A`, `P`, `Q`, `วันที่เครื่องมีงาน`)<br>• กราฟแท่งรายวันแยกสี `A × P` กับ `OEE เต็ม` + สัญลักษณ์ `รอผล QC`<br>• ตารางสรุปรายเดือนพร้อม Badge สถานะ QC<br>• **Quick Preview Cards:** สรุปย่อ M02, M03, U01 (3 คนต่ำสุด), A01, A02 ที่คลิกไปหน้าเต็มได้                                                                                                                 |
+| **M02**     | **รายละเอียดเครื่อง (Gantt)** | `Design: M02 รายละเอียดเครื่อง`  | • ตัวเลือกวัน + 5 KPI Cards ประจำวัน (`A`, `P`, `Q`, `นาทีเดิน/ตามแผน (OT)`, `ชิ้น (ERP)`)<br>• **Gantt Timeline:** แถว `เครื่อง` (เขียว=เดิน, แดง=หยุด, เทา=พัก/ไม่ทราบสถานะ) เทียบแถว `ERP` (ช่วงสแกน)<br>• ตาราง `รอบสแกนของวันนี้ (ERP)` และกราฟแนวนอน `เหตุหยุดเครื่องทั้งช่วง (Pareto)`                                                                                                             |
+| **M03**     | **ERP vs Machine Time**       | `Design: M03 ERP vs เครื่อง`     | • Grouped Bar Chart รายเดือนเปรียบเทียบ `นาทีที่ลงใน ERP` (ฟ้า) vs `นาทีเครื่องเดิน` (เขียว) พร้อมตัวเลข `ส่วนต่าง (%)` ด้านบน<br>• ตารางเปรียบเทียบรายเดือนและกล่องคำอธิบายวิธีอ่านผล                                                                                                                                                                                                                    |
+| **U01–U04** | **ประสิทธิภาพพนักงาน**        | `Design: U01 พนักงาน`            | • **U01:** ตารางภาพรวมรายคน (`รอบ`, `ชั่วโมง`, `ชิ้น`, `ชิ้น/นาที`, `เทียบมาตรฐาน %` สีเขียว/แดง, `Lot`, `เครื่อง`)<br>• **U02:** กราฟแท่งแนวนอน `ชิ้นต่อนาที` / **U03:** กราฟแท่งแนวนอน `เทียบมาตรฐาน (%)` พร้อมเส้นประ 100%<br>• **U04:** ตาราง `คุณภาพรายคน` แยก 2 คอลัมน์: `(ก) เฉพาะ Lot ที่ทำคนเดียว` และ `(ข) แบ่งตามสัดส่วนชิ้น — ประมาณการ`                                                      |
+| **A01**     | **หลังบ้าน — ข้อมูลต้องแก้**  | `Design: A01 ข้อมูลต้องแก้`      | • Summary Cards (`รายการทั้งหมด`, `ไม่มีจำนวนและไม่มีหมายเหตุ`, `ยังไม่ใส่เวลาออก`, `ลงเวลาซ้อนบนเครื่องเดียว`, `JobNo ซ้ำในแผนผลิต`) _(หมายเหตุ: ปรับ/ซ่อนการ์ด `ไม่มีรหัสเครื่อง` เพราะระบบดึงข้อมูลแบบ Filter ตาม `machine_code` เป้าหมายตั้งแต่ต้นทาง)_<br>• Dropdown กรอง `รายการ` และตารางแสดง `ประเด็น`, `Lot`, `เครื่อง`, `พนักงาน`, `เริ่ม`, `รายละเอียด` (พร้อมอ้างอิง `erp_row_id`)            |
+| **A02**     | **หลังบ้าน — สถานะผล QC**     | `Design: A02 สถานะผล QC ต่อ Lot` | • 3 Summary Cards (`นอกช่วงรายงาน QC ตัวอย่าง`, `รอผล QC จาก ERP`, `มีผล QC`)<br>• ตารางราย Lot (`Lot`, `สินค้า`, `ผลิต`, `ชิ้น`, `คน`, `สถานะ` Badge, `บันทึก QC`, `ช้า (วัน)`, `ของเสีย`, `Q`, `อาการหลัก`)                                                                                                                                                                                             |
+| **R01**     | **รายงาน / ส่งออก**           | `Design: R01 รายงาน`             | • แถบเลือก `ชุดข้อมูล`, `เดือน`, และปุ่ม `ดาวน์โหลด CSV (Excel)`<br>• ตาราง Preview ข้อมูลรายวัน (`date`, `mc_code`, `planned_min`, `ot_min`, `erp_min`, `run_min`, `stop_min`, `qty`, `ideal_min`, `availability`, `performance`, `quality`, `q_coverage`, `oee`, `oee_ap`, `q_status`)                                                                                                                  |
 
 ---
 
-## 3. แผนการดำเนินงานแบ่งตามเฟส (6-Week Pilot Roadmap)
+## 3. สูตรคำนวณหลักและกติกาทางวิศวกรรม (Core Calculation Rules & Edge Cases)
+
+เพื่อให้การแสดงผลในทุกหน้าจอ (**M01–M03, U01–U04, A01–A02, R01**) และไฟล์ Export ตรงกัน 100% ระบบบังคับใช้สูตรและกติกาในชั้น Calculation Engine (`internal/erp/snapshot`) ดังนี้:
+
+### 3.1 สูตรคำนวณ OEE รายเครื่องจักร (Machine OEE — M01, M02, R01)
+
+- **เวลาตามแผนสุทธิ (`net_planned_min`):**
+  $$\text{net\_planned\_min} = \text{planned\_min} + \text{ot\_min}$$
+  _(หมายเหตุ: ค่า `planned_min` ที่เก็บใน Snapshot และ `Calendars.Calendar` เป็นค่าที่ **หักเวลาพักตามกะออกแล้ว (Net of Breaks)** และนับรวม `ot_min` เข้าในตัวหาร เพื่อไม่ให้ค่า Availability เกิน 100% เมื่อทำงานล่วงเวลา)_[span_6](start_span)[span_6](end_span)[span_7](start_span)[span_7](end_span)
+- **Availability ($A$ — สัดส่วนเวลาเดินเครื่อง):**
+  $$A = \frac{\text{run\_min}}{\text{planned\_min} + \text{ot\_min}}$$
+  - ใช้เฉพาะเวลาสถานะ **`RUN`** จากกล่อง IoT[span_8](start_span)[span_8](end_span)
+  - ช่วงสัญญาณขาดหาย (**`UNKNOWN`**) ให้แยกเก็บต่างหาก **ห้ามนำมานับรวมเป็น `run_min` หรือ `stop_min`**[span_9](start_span)[span_9](end_span)
+- **Performance ($P$ — ความเร็วเทียบมาตรฐาน):**
+  $$P = \frac{\text{ideal\_min}}{\text{rated\_run\_min}} = \frac{\sum (\text{std\_cycle\_min} \times \text{finish\_qty})}{\text{rated\_run\_min}}$$
+  - `rated_run_min` นับเฉพาะเวลาเดินเครื่องของงานที่มีค่ามาตรฐาน (`std_cycle_min`) กำกับอยู่เท่านั้น เพื่อไม่ให้งานที่ยังไม่มีเวลามาตรฐานไปกดค่า $P$ ให้ต่ำกว่าความเป็นจริง[span_10](start_span)[span_10](end_span)
+  - หากทั้งวันไม่มีงานที่มีค่ามาตรฐานเลย (`rated_run_min = 0`) ให้คืนค่า `P = null` / แสดง `-`[span_11](start_span)[span_11](end_span)
+- **Quality ($Q$ — สัดส่วนงานดีที่ผ่านตั้งแต่ครั้งแรก):**
+  $$Q = \frac{\text{good\_first\_pass\_qty}}{\text{qc\_confirmed\_qty}} \quad (\text{คำนวณเฉพาะเมื่อ } q\_coverage = 100\%)$$
+  - ใน `quality-results.php` ให้นับ `feed_qty` **เพียง 1 ครั้ง** ต่อกลุ่ม `(lot_no, part_no, process_name)` และบวกรวม (`SUM`) `ng_qty` ทุกอาการเสีย[span_12](start_span)[span_12](end_span)[span_13](start_span)[span_13](end_span)
+  - **Full-Day Coverage Rule:** หากในวันนั้นมีหลาย Lot และยังยืนยันผล QC ไม่ครบทุก Lot (`q_coverage < 100%`) ให้คงค่า `Q = null` และ `OEE = null` พร้อมแสดงป้าย `รอผล QC` จนกว่าผล QC ของวันนั้นจะครบ 100%[span_14](start_span)[span_14](end_span)[span_15](start_span)[span_15](end_span)
+  - **QC Back-Attribution:** ผล QC ที่บันทึกช้ากว่าวันผลิต (เช่น ช้า 15–58 วัน) ต้องผูกกลับไปคำนวณ $Q$ และ OEE ใน **วันที่ผลิตจริง (`started_at`)** เสมอ ห้ามลงในวันที่บันทึก QC (`recorded_on`)[span_16](start_span)[span_16](end_span)[span_17](start_span)[span_17](end_span)[span_18](start_span)[span_18](end_span)
+- **OEE และ OEE ก่อนรวมคุณภาพ (`OEE_AP`):**
+  - เมื่อยืนยันผล QC ครบทั้งวัน (`q_coverage = 100%`): $\text{OEE} = A \times P \times Q$[span_19](start_span)[span_19](end_span)[span_20](start_span)[span_20](end_span)
+  - ระหว่างรอผล QC (`PENDING_QC` / `q_coverage < 100%`): แสดงค่า $\text{OEE\_AP} = A \times P$ และคงค่า `Q = null`, `OEE = null` (ห้ามสมมติว่า Q = 100% หรือ NG = 0)[span_21](start_span)[span_21](end_span)[span_22](start_span)[span_22](end_span)[span_23](start_span)[span_23](end_span)
+
+### 3.2 สูตรประเมินประสิทธิภาพพนักงาน (Operator Metrics — U01–U04)
+
+- **เงื่อนไขการกรองและจัดกลุ่ม:**
+  - คำนวณเฉพาะรอบสแกนที่ผ่านการตรวจสอบและมี `finish_qty > 0` และ `work_min > 0`[span_24](start_span)[span_24](end_span)
+  - **แยกกลุ่มตาม `(employee_id, part_no, process_name, machine_code)` เสมอ** ห้ามนำอัตราการผลิตข้ามรุ่นสินค้าหรือข้ามเครื่องมาเฉลี่ยรวมกัน[span_25](start_span)[span_25](end_span)[span_26](start_span)[span_26](end_span)
+- **U02 — อัตราการผลิต (Output Rate):**
+  $$\text{Pieces/Min} = \frac{\sum \text{finish\_qty}}{\sum \text{work\_min}} \quad \left(\text{หรือ } \times 60 \text{ สำหรับชิ้น/ชั่วโมง}\right)$$[span_27](start_span)[span_27](end_span)
+- **U03 — เทียบเวลามาตรฐาน (Standard Efficiency %):**
+  $$\text{Standard Efficiency (\%)} = \frac{\sum (\text{std\_cycle\_min} \times \text{finish\_qty})}{\sum \text{work\_min}} \times 100$$[span_28](start_span)[span_28](end_span)[span_29](start_span)[span_29](end_span)
+- **U04 — คุณภาพรายบุคคล (First Pass Yield % — แยก 2 โหมด):**
+  - **วิธี (ก) เฉพาะ Lot ที่ทำคนเดียว 100%:** คำนวณเฉพาะ `lot_no` ที่มีพนักงานสแกนเพียง 1 คนตลอดทั้ง Lot (หากไม่มี Lot ที่ทำคนเดียว ให้แสดง `ไม่มี Lot คนเดียวที่มีผล QC`)[span_30](start_span)[span_30](end_span)[span_31](start_span)[span_31](end_span)
+  - **วิธี (ข) แบ่งตามสัดส่วนชิ้นงาน (ประมาณการ):** กรณีทำหลายคนใน Lot เดียว ให้ปันส่วนยอดดี/ของเสียตามสัดส่วน `finish_qty` ของแต่ละคนใน Lot นั้น และติดป้ายกำกับ **"ประมาณการ"** เสมอ (**ห้ามหารกระจายของเสียให้ทุกคนเท่ากัน**)[span_32](start_span)[span_32](end_span)[span_33](start_span)[span_33](end_span)[span_34](start_span)[span_34](end_span)
+
+### 3.3 กฎเหล็กการรวมผลและจัดการข้อยกเว้น (Aggregation & Edge Cases)
+
+1. **ห้ามเฉลี่ยค่า `%` โดยตรง (No Averaging of Percentages):** การสรุปผลรายเดือนหรือหลายวัน ต้องเก็บตัวตั้งและตัวหารไว้ใน Snapshot แล้วนำ $\frac{\sum \text{Numerator}}{\sum \text{Denominator}}$ มาหารกันใหม่เสมอ[span_35](start_span)[span_35](end_span)[span_36](start_span)[span_36](end_span)
+2. **การรวมเวลาทับซ้อน (`Interval Merging` สำหรับ `erp_min`):** หากพนักงานหลายคนสแกนเปิดจ็อบบนเครื่องเดียวกันในช่วงเวลาซ้อนทับกัน ต้องยุบรวมช่วงเวลาที่ทับซ้อนก่อนเทียบกับเวลาเดินเครื่อง (`run_min`) ในหน้า M02/M03 เพื่อไม่ให้นับเวลาเครื่องซ้ำ[span_37](start_span)[span_37](end_span)[span_38](start_span)[span_38](end_span)
+3. **การจัดการตัวหารเป็นศูนย์ (`Division by Zero`):** หากตัวหาร $\le 0$ หรือไม่มีข้อมูลตั้งต้น ให้คืนค่า `null` และแสดงเป็น `-` (ห้ามแสดง `0%` หรือ `NaN`)[span_39](start_span)[span_39](end_span)
+4. **ไม่ตัดสินสาเหตุโดยไม่มีข้อมูลรองรับ:** ห้ามระบุว่า **"เครื่องเสีย (Breakdown)"** จากสัญญาณหยุด (`STOP`) ของกล่อง IoT เพียงอย่างเดียว และในหน้า M03 ให้แสดงส่วนต่างเวลา ERP vs เครื่องเดินควบคู่กับหมายเหตุโดยไม่ตัดสินเป็นความผิดพนักงานอัตโนมัติ[span_40](start_span)[span_40](end_span)[span_41](start_span)[span_41](end_span)
+
+---
+
+## 4. แผนการดำเนินงานแบ่งตามเฟส (6-Week Pilot Roadmap)
 
 ### Phase 1: Project Setup, Infrastructure & Design Tokens (สัปดาห์ที่ 1)
-*   [ ] สร้าง Monorepo (`frontend/`, `backend/`, `infra/`) และตั้งค่า `docker-compose.yml` (TimescaleDB, Redis, Mosquitto, Autoheal)
-*   [ ] ตั้งค่า **React + TypeScript + Vite + Tailwind CSS + shadcn/ui** พร้อมกำหนด Design Tokens สีและฟอนต์ตามไฟล์ Prototype
-*   [ ] วางโครงสร้าง Go Project (`cmd/api`, `cmd/worker`, `internal/...`)
+
+- [x] สร้าง Monorepo (`frontend/`, `backend/`, `infra/`) และตั้งค่า `docker-compose.yml` (TimescaleDB, Redis, Mosquitto, Autoheal)
+- [x] ตั้งค่า **React + TypeScript + Vite + Tailwind CSS + shadcn/ui** พร้อมกำหนด Design Tokens สีและฟอนต์ตามไฟล์ Prototype
+- [x] วางโครงสร้าง Go Project (`cmd/api`, `cmd/worker`, `internal/...`)
 
 ### Phase 2: Authentication & Global Layout (สัปดาห์ที่ 1 - 2)
-*   [ ] **Go API:** ระบบ Login JWT (`POST /api/v1/auth/login`, `GET /api/v1/auth/me`) และสิทธิ์ตามบทบาท (PDPA Masking สำหรับรายชื่อพนักงาน)
-*   [ ] **React UI:** สร้างหน้า **Login** และ **Global Layout** (Top Header Bar, Data Legend Strip, Primary Nav Tabs M01–R01) ตามแบบ Design
+
+- [x] **Go API:** ระบบ Login JWT (`POST /api/v1/auth/login`, `GET /api/v1/auth/me`) และสิทธิ์ตามบทบาท (PDPA Masking สำหรับรายชื่อพนักงาน)
+- [x] **React UI:** สร้างหน้า **Login** และ **Global Layout** (Top Header Bar, Data Legend Strip, Primary Nav Tabs M01–R01) ตามแบบ Design
 
 ### Phase 3: Full UI & Go Mock Data APIs (สัปดาห์ที่ 2 - 4)
+
 พัฒนาหน้าจอครบทุกหน้าตามตารางอ้างอิง Design ในข้อ 2 โดยดึงข้อมูลจาก **Go Mock Endpoints**:
-*   [ ] **Sprint 3A (Machine Views):** หน้า **M01** (รวม Quick Preview Sections ด้านล่าง), **M02** (Gantt Timeline + ตารางรอบสแกน + Pareto), และ **M03** (Grouped Bar + ตารางส่วนต่าง)
-*   [ ] **Sprint 3B (Operator & Admin/Report Views):** หน้า **U01–U04** (ตารางรายคน + กราฟแนวนอน U02/U03 + ตารางคุณภาพ U04), **A01**, **A02**, และ **R01** (พร้อม Mock CSV/Excel Download)
+
+- [x] **Sprint 3A (Machine Views):** หน้า **M01** (รวม Quick Preview Sections ด้านล่าง), **M02** (Gantt Timeline + ตารางรอบสแกน + Pareto), และ **M03** (Grouped Bar + ตารางส่วนต่าง)
+- [x] **Sprint 3B (Operator & Admin/Report Views):** หน้า **U01–U04** (ตารางรายคน + กราฟแนวนอน U02/U03 + ตารางคุณภาพ U04), **A01**, **A02**, และ **R01** (พร้อม Mock CSV/Excel Download)
+- [ ] **UI Spec Alignment Adjustments:**
+  - [ ] ปรับแท็บ `ถาม AI` บน Navigation Bar ให้แสดงสถานะ **"เร็วๆ นี้ (Phase 2)"** หรือปิดการใช้งานชั่วคราวในเฟส Pilot เพื่อป้องกันการกดเข้าหน้าว่างช่วง UAT
+  - [ ] ปรับ/ซ่อนการ์ด `ไม่มีรหัสเครื่อง` ในหน้า **A01** ให้สอดคล้องกับการดึงข้อมูลแบบ Filter `machine_code` ตั้งแต่ต้นทาง
 
 ### Phase 4: Hybrid Database & Core Calculation Engine (สัปดาห์ที่ 4 - 5)
-*   [ ] สร้าง SQL Migrations สำหรับ **TimescaleDB Hypertables** และตาราง ERP/QC
-*   [ ] เขียน **OEE & Operator Math Engine** ใน Go (รวมตัวตั้งหารด้วยรวมตัวหาร, จัดการตัวหาร 0, คำนวณ Q/OEE ย้อนกลับตามวันที่ผลิต)
-*   [ ] สลับ API จาก Mock Data มาใช้ข้อมูลจาก Database จริง และสร้างไฟล์ Export `.xlsx`/`.csv` จริงในหน้า R01
 
-### Phase 5: IoT MQTT Ingestion & Today ERP Sync Pipeline (สัปดาห์ที่ 5 - 6)
-*   [ ] **Go MQTT Worker:** Subscribe ผ่าน `$share/factiq_workers/...` แยกช่วง `RUN / STOP / UNKNOWN` + Batch Insert
-*   [ ] **Go ERP Sync Scheduler:** ดึงข้อมูลจาก Today ERP ทุก 1 ชั่วโมง แบบ Idempotent Upsert และคัดกรอง Error เข้าหน้า A01
-*   [ ] ทดสอบ SIT และ Self-Healing Test ก่อนส่งมอบเข้าสู่ช่วง UAT
+- [x] สร้าง SQL Migrations (`backend/migrations/0001_erp_ingestion.up.sql`, `0002_iot_devices.up.sql`) และตัวรัน Migration (`backend/cmd/migrate`)
+- [x] Implement Layer 2 & Layer 3 (`internal/erp/reconcile`, `internal/erp/snapshot`) เพื่อคำนวณ OEE/Operator snapshots (Modes A & B) ตามสูตรในข้อ 3 ลงตาราง `oee.*`
+- [x] สร้าง `repository/postgres` สำหรับ `cmd/api` และเพิ่มพารามิเตอร์ `machine_code` / `date` ใน `service/ports.go` เพื่อสลับจาก `repository/memory` มาใช้ PostgreSQL จริง และสร้างไฟล์ Export `.xlsx`/`.csv` จริงในหน้า R01
+
+### Phase 4.5: Phase 4 Spec Gap Closure, Master Data & Verification
+
+- [ ] **TimescaleDB 90-Day Retention Policy:** เพิ่ม SQL Migration ตั้งค่า `add_retention_policy` (90 วัน) บน `iot.raw_machine_telemetry` และยืนยันการใช้ตาราง `core.part_standards` (`std_ct_min`) ตาม Schema จริง
+- [x] **Business Rule Alignment:** ยืนยันนิยาม `stop_min` และ Availability ($A$) (`run + stop + unknown = erp` vs `planned + ot`) ให้ตรงกันระหว่าง `backend/docs/erp-ingestion-plan.md` และ Calculation Engine
+- [ ] **MQTT Worker Throughput (`internal/ingest`):** เพิ่ม Memory Buffer + Bulk Insert (flush ทุก 1–2 วินาที) และรองรับ Shared Subscription (`$share/factiq_workers/...`)
+- [ ] **Master Data, Shift/OT & Device Mapping:**
+  - [ ] สร้างตารางและ API/ช่องทางจัดการ **Daily Shift, Break & OT (`planned_min`, `ot_min`, `break_min`)** รายวันต่อเครื่อง (รองรับการกรอกผ่านหน้า Admin หรือ Import CSV เพื่อให้ค่า Availability ตรงตามตารางกะและ OT จริงของโรงงาน)
+  - [ ] สร้าง Admin Config / API สำหรับจัดการ **`target_machines`** (เพิ่ม/เปิด-ปิดเครื่องเป้าหมาย รองรับขยายจาก 2 เป็น 200 เครื่อง) และอัปเดต **`core.part_standards` (`std_ct_min`)** เมื่อโรงงานรับรองค่ามาตรฐาน
+  - [ ] ผูกตาราง **`iot_devices`** เพื่อ Map ค่า `MACLan1` / `Product.MachineID` จากกล่อง IoT เข้ากับ `mc_code` (`S-TW-21`, `S-CT-11`) ก่อนประมวลผล
+- [ ] **RBAC & PDPA Masking on Real Data:** ตรวจสอบสิทธิ์การมองเห็นชื่อพนักงาน (PDPA Masking) และสิทธิ์ Admin เมื่อสลับมาใช้ `repository/postgres` จริง
+- [ ] **Phase 4 Verification Checklist:**
+  - [ ] รัน Migration + ตรวจสอบ Hypertables และ Retention Policy บน PostgreSQL/TimescaleDB จริง
+  - [ ] ทดสอบ MQTT Signal Dropout > 60 วินาที → สร้างช่วง `UNKNOWN` ใน `iot.machine_state_intervals` โดยไม่เพิ่ม `stop_min`
+  - [ ] ทดสอบ ERP Idempotency & Soft-Delete (`erp_row_id`) เมื่อ Sync ซ้ำหรือมีการแก้ไข/ลบฝั่ง TodayERP
+  - [ ] ทดสอบ QC Back-Attribution (`recorded_on` ช้ากว่า `started_at` 30 วัน → อัปเดต $Q$ และ OEE กลับไปยัง `production_date` เดิม)
+  - [ ] ทดสอบ A01 Audit Rules (`MISSING_END_TIME`, `OVERLAPPING_TIME`, `ZERO_QTY_NO_NOTE`, `DUPLICATE_JOB_NO`) พร้อม `erp_row_id`
+
+### Phase 5: IoT MQTT Ingestion & TodayERP Sync Pipeline (สัปดาห์ที่ 5 - 6)
+
+- [x] **Go MQTT Worker (`cmd/worker` + `internal/ingest`):** Subscribe topics `Data`/`Event` บันทึก `iot.raw_machine_telemetry` แยกช่วง `RUN / STOP / UNKNOWN` พร้อม Watchdog (แปลง Format วันที่ `"YYYY-MM-DD,HH:mm"` ใน `Event` และ Epoch ms ใน `Data` เป็น `Asia/Bangkok +07:00` และไม่สรุป Breakdown จาก Flag ของกล่องเพียงอย่างเดียว)
+- [ ] **Wire TodayERP Sync Pipeline (`cmd/worker` + `internal/erp`):** เชื่อมต่อ `client`, `pool`, `staging`, `syncer` เข้ากับ `cmd/worker` (ดูรายละเอียดใน `backend/docs/erp-ingestion-plan.md`):
+  1. **Verify Contracts & Rate Limit:** ตรวจสอบ JSON response จริงของ TodayERP (`/api/v1/work-sessions.php`, `daily-plans.php`, `quality-results.php`), เพิ่ม Retry/Backoff/Circuit Breaker ใน `client.HTTP`
+  2. **PostgreSQL Adapters (`internal/erp/postgres`):** Implement `staging.Store`, `syncer.State`, `syncer.Locker` (`pg_advisory_lock`), และ `syncer.Requests`
+  3. **Sync Orchestrator (`cmd/worker`):** เปิดใช้งาน Scheduler ตามรอบ `06:30, 14:30, 22:30` (Asia/Bangkok), Backfill รายเดือน, Restart Recovery และคิว On-Demand/Manual
+  4. **Data Hygiene & 60-Day Pending QC Queue:**
+     - รวม `lot_no` ในช่วง 60 วันล่าสุดที่ยังค้างสถานะ `PENDING_QC` เข้ากับ Unique Lot Array เพื่อตามเก็บผล QC ที่ออกช้า
+     - บังคับกฎนับ `feed_qty` เพียง 1 ครั้งต่อกลุ่ม `(lot_no, part_no, process_name)`, แปลง `html.UnescapeString` ใน `part_name`, แยก `null` ออกจาก `0` และทำ Interval Merging สำหรับ `erp_min`
+  5. **Reconcile & Snapshot Loop:** เชื่อม `oee.recompute_queue` ให้ `reconcile.Engine` และ `snapshot.Processor` ทำงานอัตโนมัติหลัง Sync และคัดกรอง Issue เข้า A01 / สถานะ QC เข้า A02
+  6. **API Sync Endpoints (`cmd/api`):** เพิ่ม `POST /api/v1/admin/sync`, `POST /api/v1/sync/requests` และ `GET` สถานะการ Sync
+
+### Phase 6: Production Deployment (DigitalOcean), CI/CD & UAT Handover (สัปดาห์ที่ 6)
+
+- [ ] **DigitalOcean Infrastructure Provisioning:**
+  - [ ] สร้าง **DO Droplet** (2 vCPU / 4 GB RAM สำหรับรัน Web, API, Workers, Mosquitto) เชื่อมต่อกับ **DO Managed PostgreSQL + TimescaleDB** ผ่าน Private VPC และตั้งค่า Cloud Firewall
+  - [ ] ตั้งค่า **Caddy/Nginx** สำหรับ SSL/HTTPS (พอร์ต `443`) และตั้งค่า **MQTTS (TLS พอร์ต `8883`)** พร้อมแยก Credentials/ACL สำหรับกล่อง IoT หน้างานจริง
+  - [ ] ตรวจสอบเงื่อนไข **Outbound IP Whitelist** กับ TodayERP (`jkb.todayerp.com`) และผูก Reserved IP ให้ Droplet
+- [ ] **CI/CD Pipeline & Self-Healing Observability:**
+  - [ ] ตั้งค่า **GitHub Actions (`.github/workflows/deploy-factiq.yml`)** Build Image ขึ้น GHCR และ SSH Deploy ไปยัง `/opt/factiq` บน Droplet อัตโนมัติ (รัน SQL Migration ก่อน `docker compose up -d`)
+  - [ ] เปิดใช้งาน Docker Active Healthchecks + Autoheal Watchdog (รีสตาร์ท Service ที่ค้างภายใน 30 วินาที), Endpoint `/health`, Automated Daily Backup บน Managed DB และระบบแจ้งเตือน (Webhook/Alert) หาก Worker หรือ ERP Sync ล้มเหลว
+- [ ] **SIT, Business Rule Sign-off & UAT Handover:**
+  - [ ] ทดสอบ SIT ครบวงจร, Pilot Hand-Calculation Verification (เทียบสูตรในข้อ 3) และ Self-Healing / Failover Test (Kill worker mid-chunk / DB & Broker reconnect) บน Production Server
+  - [ ] จัดทำ **คู่มือการใช้งาน (User Manual)** และ **เอกสารยืนยันกติกาหน้างาน (Sign-off)** เรื่องค่า Standard Cycle Time, วิธีนับงานแก้ (Rework) และตารางกะ/พัก/OT ร่วมกับลูกค้าก่อนเข้าสู่ช่วง UAT (พร้อมรับประกัน Warranty 3 เดือนหลังส่งมอบ)

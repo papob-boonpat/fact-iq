@@ -39,6 +39,15 @@ func productPct(round func(float64) float64, factors ...*float64) *float64 {
 	return &v
 }
 
+// ratedRun is the P denominator of a record: the rated run time when the record
+// carries one, else the whole run time.
+func ratedRun(r domain.DailyRecord) float64 {
+	if r.RatedRunMin != nil {
+		return *r.RatedRunMin
+	}
+	return r.RunMin
+}
+
 func hasQCResult(r domain.DailyRecord) bool {
 	return r.QStatus == domain.QCStatusComplete && r.QCReadyQty > 0
 }
@@ -48,12 +57,16 @@ func hasQCResult(r domain.DailyRecord) bool {
 // still computed.
 func ComputeDaily(r domain.DailyRecord) domain.ComputedDailyOEE {
 	avail := SafeDivPct(r.RunMin, r.PlannedMin+r.OTMin)
-	perf := SafeDivPct(r.IdealMin, r.RunMin)
+	perf := SafeDivPct(r.IdealMin, ratedRun(r))
 	oeeAP := productPct(round2, avail, perf)
 
 	var qCov float64
 	if r.Qty > 0 {
-		qCov = round2(float64(r.QCReadyQty) / float64(r.Qty))
+		covered := r.QCReadyQty
+		if r.QCCoveredQty != nil {
+			covered = *r.QCCoveredQty
+		}
+		qCov = round2(float64(covered) / float64(r.Qty))
 	}
 
 	var qual, oee *float64
@@ -87,7 +100,7 @@ func ComputeDaily(r domain.DailyRecord) domain.ComputedDailyOEE {
 // sum-of-denominators, never as an average of daily percentages.
 func Aggregate(records []domain.DailyRecord) domain.PeriodOEE {
 	var out domain.PeriodOEE
-	var sumRun, sumPlanOT, sumIdeal float64
+	var sumRun, sumRated, sumPlanOT, sumIdeal float64
 	var sumQCQty, sumQCDefect int
 
 	for _, r := range records {
@@ -95,6 +108,7 @@ func Aggregate(records []domain.DailyRecord) domain.PeriodOEE {
 			out.WorkDays++
 		}
 		sumRun += r.RunMin
+		sumRated += ratedRun(r)
 		sumPlanOT += r.PlannedMin + r.OTMin
 		sumIdeal += r.IdealMin
 		out.TotalQty += r.Qty
@@ -109,7 +123,7 @@ func Aggregate(records []domain.DailyRecord) domain.PeriodOEE {
 	}
 
 	out.Availability = SafeDivPct(sumRun, sumPlanOT)
-	out.Performance = SafeDivPct(sumIdeal, sumRun)
+	out.Performance = SafeDivPct(sumIdeal, sumRated)
 	out.OEEAP = productPct(round1, out.Availability, out.Performance)
 	if sumQCQty > 0 {
 		out.Quality = SafeDivPct(float64(sumQCQty-sumQCDefect), float64(sumQCQty))

@@ -91,20 +91,41 @@ func (h *handlers) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, domain.NewProfile(userFrom(r.Context())))
 }
 
+// machine resolves the optional "machine" query parameter; without it the
+// default machine is used.
+func (h *handlers) machine(r *http.Request) (string, error) {
+	return h.svc.Machines.Resolve(r.Context(), r.URL.Query().Get("machine"))
+}
+
 func (h *handlers) overview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	resp, err := h.svc.Overview.Get(ctx, r.URL.Query().Get("month"), userFrom(ctx))
+	machine, err := h.machine(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	resp, err := h.svc.Overview.Get(ctx, machine, r.URL.Query().Get("month"), userFrom(ctx))
 	respond(w, r, resp, err)
 }
 
 func (h *handlers) machineDetail(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	resp, err := h.svc.Machines.Detail(ctx, r.URL.Query().Get("date"), userFrom(ctx))
+	machine, err := h.machine(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	resp, err := h.svc.Machines.Detail(ctx, machine, r.URL.Query().Get("date"), userFrom(ctx))
 	respond(w, r, resp, err)
 }
 
 func (h *handlers) comparison(w http.ResponseWriter, r *http.Request) {
-	resp, err := h.svc.Machines.Comparison(r.Context())
+	machine, err := h.machine(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	resp, err := h.svc.Machines.Comparison(r.Context(), machine)
 	respond(w, r, resp, err)
 }
 
@@ -118,17 +139,32 @@ func (h *handlers) operators(w http.ResponseWriter, r *http.Request) {
 
 func (h *handlers) dataIssues(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	resp, err := h.svc.Quality.Issues(ctx, r.URL.Query().Get("issue_type"), userFrom(ctx))
+	machine, err := h.machine(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	resp, err := h.svc.Quality.Issues(ctx, machine, r.URL.Query().Get("issue_type"), userFrom(ctx))
 	respond(w, r, resp, err)
 }
 
 func (h *handlers) qcStatus(w http.ResponseWriter, r *http.Request) {
-	resp, err := h.svc.Quality.QCStatus(r.Context())
+	machine, err := h.machine(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	resp, err := h.svc.Quality.QCStatus(r.Context(), machine)
 	respond(w, r, resp, err)
 }
 
 func (h *handlers) report(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	resp, err := h.svc.Reports.Build(r.Context(), query.Get("dataset"), query.Get("month"), userFrom(r.Context()))
+	machine, err := h.machine(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	resp, err := h.svc.Reports.Build(r.Context(), machine, query.Get("dataset"), query.Get("month"), userFrom(r.Context()))
 	respond(w, r, resp, err)
 }

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/csv"
 	"fmt"
 	"net/http"
@@ -16,7 +17,17 @@ var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
 func (h *handlers) exportReport(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	report, err := h.svc.Reports.Build(r.Context(), query.Get("dataset"), query.Get("month"), userFrom(r.Context()))
+	format := cmp.Or(query.Get("format"), "csv")
+	if format != "csv" && format != "xlsx" {
+		writeError(w, http.StatusBadRequest, "รูปแบบไฟล์ต้องเป็น csv หรือ xlsx")
+		return
+	}
+	machine, err := h.machine(r)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	report, err := h.svc.Reports.Build(r.Context(), machine, query.Get("dataset"), query.Get("month"), userFrom(r.Context()))
 	if err != nil {
 		fail(w, r, err)
 		return
@@ -25,13 +36,21 @@ func (h *handlers) exportReport(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "ไม่มีข้อมูลในเดือนที่เลือก")
 		return
 	}
-	body, err := encodeReportCSV(report)
+
+	var body []byte
+	contentType, filename := "text/csv; charset=utf-8", report.Filename
+	if format == "xlsx" {
+		contentType, filename = xlsxContentType, strings.TrimSuffix(report.Filename, ".csv")+".xlsx"
+		body, err = encodeReportXLSX(report)
+	} else {
+		body, err = encodeReportCSV(report)
+	}
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", report.Filename))
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body) // the client has gone away if this fails
 }

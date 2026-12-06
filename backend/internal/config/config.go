@@ -30,7 +30,17 @@ type Config struct {
 	AllowDemoData bool
 	// TrustedProxies are the reverse proxies whose X-Forwarded-For is believed.
 	TrustedProxies []netip.Prefix
+	// DataStore selects where dashboard data comes from: DataStoreMemory (demo
+	// data, the default) or DataStorePostgres (DatabaseURL). Accounts are always
+	// the built-in ones for now.
+	DataStore   string
+	DatabaseURL string
 }
+
+const (
+	DataStoreMemory   = "memory"
+	DataStorePostgres = "postgres"
+)
 
 // IsProduction reports whether APP_ENV is "production".
 func (c Config) IsProduction() bool { return c.Env == envProduction }
@@ -44,6 +54,7 @@ func (c Config) IsProduction() bool { return c.Env == envProduction }
 //	CORS_ORIGIN      comma-separated exact origins; required in production
 //	ALLOW_DEMO_DATA  "true" lets production run on demo data and accounts
 //	TRUSTED_PROXIES  comma-separated proxy addresses or CIDRs (default none)
+//	DATA_STORE       "memory" (default, demo data) or "postgres" (needs DATABASE_URL)
 func Load() (Config, error) {
 	cfg := Config{
 		Env:       getenv("APP_ENV", envDevelopment),
@@ -73,6 +84,18 @@ func Load() (Config, error) {
 		errs = append(errs, errors.New("TOKEN_TTL must be a positive duration such as 24h"))
 	}
 	cfg.TokenTTL = ttl
+
+	cfg.DataStore = getenv("DATA_STORE", DataStoreMemory)
+	cfg.DatabaseURL = os.Getenv("DATABASE_URL")
+	switch cfg.DataStore {
+	case DataStoreMemory:
+	case DataStorePostgres:
+		if cfg.DatabaseURL == "" {
+			errs = append(errs, errors.New("DATABASE_URL is required when DATA_STORE=postgres"))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("DATA_STORE %q must be %q or %q", cfg.DataStore, DataStoreMemory, DataStorePostgres))
+	}
 
 	cfg.AllowedOrigins = splitList(os.Getenv("CORS_ORIGIN"))
 
@@ -105,6 +128,9 @@ func Load() (Config, error) {
 
 	return cfg, errors.Join(errs...)
 }
+
+// TargetMachines lists TARGET_MACHINES (comma-separated mc_code), in order.
+func TargetMachines() []string { return splitList(os.Getenv("TARGET_MACHINES")) }
 
 // parseProxy accepts a single address or a CIDR range. It is strict because a
 // range that is wider than intended lets those hosts forge their address.
