@@ -111,9 +111,9 @@
 
 - [x] **Sprint 3A (Machine Views):** หน้า **M01** (รวม Quick Preview Sections ด้านล่าง), **M02** (Gantt Timeline + ตารางรอบสแกน + Pareto), และ **M03** (Grouped Bar + ตารางส่วนต่าง)
 - [x] **Sprint 3B (Operator & Admin/Report Views):** หน้า **U01–U04** (ตารางรายคน + กราฟแนวนอน U02/U03 + ตารางคุณภาพ U04), **A01**, **A02**, และ **R01** (พร้อม Mock CSV/Excel Download)
-- [ ] **UI Spec Alignment Adjustments:**
-  - [ ] ปรับแท็บ `ถาม AI` บน Navigation Bar ให้แสดงสถานะ **"เร็วๆ นี้ (Phase 2)"** หรือปิดการใช้งานชั่วคราวในเฟส Pilot เพื่อป้องกันการกดเข้าหน้าว่างช่วง UAT
-  - [ ] ปรับ/ซ่อนการ์ด `ไม่มีรหัสเครื่อง` ในหน้า **A01** ให้สอดคล้องกับการดึงข้อมูลแบบ Filter `machine_code` ตั้งแต่ต้นทาง
+- [x] **UI Spec Alignment Adjustments:**
+  - [x] ปรับแท็บ `ถาม AI` บน Navigation Bar ให้แสดงสถานะ **"เร็วๆ นี้ (Phase 2)"** หรือปิดการใช้งานชั่วคราวในเฟส Pilot เพื่อป้องกันการกดเข้าหน้าว่างช่วง UAT
+  - [x] ปรับ/ซ่อนการ์ด `ไม่มีรหัสเครื่อง` ในหน้า **A01** ให้สอดคล้องกับการดึงข้อมูลแบบ Filter `machine_code` ตั้งแต่ต้นทาง
 
 ### Phase 4: Hybrid Database & Core Calculation Engine (สัปดาห์ที่ 4 - 5)
 
@@ -123,25 +123,26 @@
 
 ### Phase 4.5: Phase 4 Spec Gap Closure, Master Data & Verification
 
-- [ ] **TimescaleDB 90-Day Retention Policy:** เพิ่ม SQL Migration ตั้งค่า `add_retention_policy` (90 วัน) บน `iot.raw_machine_telemetry` และยืนยันการใช้ตาราง `core.part_standards` (`std_ct_min`) ตาม Schema จริง
+- [x] **TimescaleDB 90-Day Retention Policy:** เพิ่ม SQL Migration ตั้งค่า `add_retention_policy` (90 วัน) บน `iot.raw_machine_telemetry` และยืนยันการใช้ตาราง `core.part_standards` (`std_ct_min`) ตาม Schema จริง (ตรวจบน DB จริงแล้ว: migration `0003`, `drop_after` = 90 days)
 - [x] **Business Rule Alignment:** ยืนยันนิยาม `stop_min` และ Availability ($A$) (`run + stop + unknown = erp` vs `planned + ot`) ให้ตรงกันระหว่าง `backend/docs/erp-ingestion-plan.md` และ Calculation Engine
-- [ ] **MQTT Worker Throughput (`internal/ingest`):** เพิ่ม Memory Buffer + Bulk Insert (flush ทุก 1–2 วินาที) และรองรับ Shared Subscription (`$share/factiq_workers/...`)
-- [ ] **Master Data, Shift/OT & Device Mapping:**
-  - [ ] สร้างตารางและ API/ช่องทางจัดการ **Daily Shift, Break & OT (`planned_min`, `ot_min`, `break_min`)** รายวันต่อเครื่อง (รองรับการกรอกผ่านหน้า Admin หรือ Import CSV เพื่อให้ค่า Availability ตรงตามตารางกะและ OT จริงของโรงงาน)
-  - [ ] สร้าง Admin Config / API สำหรับจัดการ **`target_machines`** (เพิ่ม/เปิด-ปิดเครื่องเป้าหมาย รองรับขยายจาก 2 เป็น 200 เครื่อง) และอัปเดต **`core.part_standards` (`std_ct_min`)** เมื่อโรงงานรับรองค่ามาตรฐาน
-  - [ ] ผูกตาราง **`iot_devices`** เพื่อ Map ค่า `MACLan1` / `Product.MachineID` จากกล่อง IoT เข้ากับ `mc_code` (`S-TW-21`, `S-CT-11`) ก่อนประมวลผล
+- [x] **MQTT Worker Throughput (`internal/ingest`):** เพิ่ม Memory Buffer + Bulk Insert (flush ทุก 1–2 วินาที) และรองรับ Shared Subscription (`$share/factiq_workers/...`) (Batcher 1–2 วินาที, `$share/factiq_workers/...`, ack หลัง commit; ทดสอบด้วย unit test + DB verifier — ยังไม่ได้ทดสอบกับ broker จริง)
+- [x] **Master Data, Shift/OT & Device Mapping:**
+  - [x] สร้างตารางและ API/ช่องทางจัดการ **Daily Shift, Break & OT (`planned_min`, `ot_min`, `break_min`)** รายวันต่อเครื่อง (รองรับการกรอกผ่านหน้า Admin หรือ Import CSV เพื่อให้ค่า Availability ตรงตามตารางกะและ OT จริงของโรงงาน) (API `/api/v1/admin/calendar` + CSV import; ยังไม่มีหน้า Admin UI)
+  - [x] สร้าง Admin Config / API สำหรับจัดการ **`target_machines`** (เพิ่ม/เปิด-ปิดเครื่องเป้าหมาย รองรับขยายจาก 2 เป็น 200 เครื่อง) และอัปเดต **`core.part_standards` (`std_ct_min`)** เมื่อโรงงานรับรองค่ามาตรฐาน (API `/api/v1/admin/machines`, `/part-standards`; ยังไม่มีหน้า Admin UI)
+  - [x] ผูกตาราง **`iot_devices`** เพื่อ Map ค่า `MACLan1` / `Product.MachineID` จากกล่อง IoT เข้ากับ `mc_code` (`S-TW-21`, `S-CT-11`) ก่อนประมวลผล (ตาราง `iot.machine_id_mapping`; API `/api/v1/admin/devices`)
 - [ ] **RBAC & PDPA Masking on Real Data:** ตรวจสอบสิทธิ์การมองเห็นชื่อพนักงาน (PDPA Masking) และสิทธิ์ Admin เมื่อสลับมาใช้ `repository/postgres` จริง
 - [ ] **Phase 4 Verification Checklist:**
-  - [ ] รัน Migration + ตรวจสอบ Hypertables และ Retention Policy บน PostgreSQL/TimescaleDB จริง
-  - [ ] ทดสอบ MQTT Signal Dropout > 60 วินาที → สร้างช่วง `UNKNOWN` ใน `iot.machine_state_intervals` โดยไม่เพิ่ม `stop_min`
-  - [ ] ทดสอบ ERP Idempotency & Soft-Delete (`erp_row_id`) เมื่อ Sync ซ้ำหรือมีการแก้ไข/ลบฝั่ง TodayERP
+  - [x] รัน Migration + ตรวจสอบ Hypertables และ Retention Policy บน PostgreSQL/TimescaleDB จริง (ตรวจแล้ว: 3 hypertables + retention 90 วัน; ยังไม่ได้ทดสอบ down แล้ว up ซ้ำ)
+  - [x] ทดสอบ MQTT Signal Dropout > 60 วินาที → สร้างช่วง `UNKNOWN` ใน `iot.machine_state_intervals` โดยไม่เพิ่ม `stop_min` (unit test `internal/ingest`)
+  - [x] ทดสอบ ERP Idempotency & Soft-Delete (`erp_row_id`) เมื่อ Sync ซ้ำหรือมีการแก้ไข/ลบฝั่ง TodayERP (unit test `syncer`/`reconcile` + DB verifier; ยังไม่ได้ลองกับ TodayERP จริง)
   - [ ] ทดสอบ QC Back-Attribution (`recorded_on` ช้ากว่า `started_at` 30 วัน → อัปเดต $Q$ และ OEE กลับไปยัง `production_date` เดิม)
-  - [ ] ทดสอบ A01 Audit Rules (`MISSING_END_TIME`, `OVERLAPPING_TIME`, `ZERO_QTY_NO_NOTE`, `DUPLICATE_JOB_NO`) พร้อม `erp_row_id`
+  - [x] ทดสอบ A01 Audit Rules (`MISSING_END_TIME`, `OVERLAPPING_TIME`, `ZERO_QTY_NO_NOTE`, `DUPLICATE_JOB_NO`) พร้อม `erp_row_id` (unit test `layer2_test.go`; `erp_row_id` อยู่ใน API และ CSV)
 
 ### Phase 5: IoT MQTT Ingestion & TodayERP Sync Pipeline (สัปดาห์ที่ 5 - 6)
 
 - [x] **Go MQTT Worker (`cmd/worker` + `internal/ingest`):** Subscribe topics `Data`/`Event` บันทึก `iot.raw_machine_telemetry` แยกช่วง `RUN / STOP / UNKNOWN` พร้อม Watchdog (แปลง Format วันที่ `"YYYY-MM-DD,HH:mm"` ใน `Event` และ Epoch ms ใน `Data` เป็น `Asia/Bangkok +07:00` และไม่สรุป Breakdown จาก Flag ของกล่องเพียงอย่างเดียว)
 - [ ] **Wire TodayERP Sync Pipeline (`cmd/worker` + `internal/erp`):** เชื่อมต่อ `client`, `pool`, `staging`, `syncer` เข้ากับ `cmd/worker` (ดูรายละเอียดใน `backend/docs/erp-ingestion-plan.md`):
+  > **สถานะ (ตรวจแล้ว):** ข้อ 2–6 เชื่อมเข้า `cmd/worker` / `cmd/api` ครบและผ่าน unit test + DB verifier (ข้อมูลสังเคราะห์ `ZZ-TEST` บน dev DB, ลบแล้ว). **ค้างอยู่:** ข้อ 1 ยังไม่ได้เทียบกับ JSON จริงของ TodayERP (ชื่อฟิลด์ยังเป็นข้อสมมติ); ทดสอบ R5/R6/R13 (QC back-attribution) ระดับ SQL; RBAC/PDPA ผ่าน HTTP เมื่อ `DATA_STORE=postgres`; ยังไม่ได้รัน worker กับ ERP/MQTT จริง
   1. **Verify Contracts & Rate Limit:** ตรวจสอบ JSON response จริงของ TodayERP (`/api/v1/work-sessions.php`, `daily-plans.php`, `quality-results.php`), เพิ่ม Retry/Backoff/Circuit Breaker ใน `client.HTTP`
   2. **PostgreSQL Adapters (`internal/erp/postgres`):** Implement `staging.Store`, `syncer.State`, `syncer.Locker` (`pg_advisory_lock`), และ `syncer.Requests`
   3. **Sync Orchestrator (`cmd/worker`):** เปิดใช้งาน Scheduler ตามรอบ `06:30, 14:30, 22:30` (Asia/Bangkok), Backfill รายเดือน, Restart Recovery และคิว On-Demand/Manual
