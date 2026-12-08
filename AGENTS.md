@@ -18,7 +18,7 @@ OEE and operator-performance dashboard: Go API/Worker + React (TypeScript) front
 ## Core Guardrails
 - **Secrets:** Never copy credentials, tokens, or internal IPs/passwords from `.env` or `factiq_phase_1_dev_spec.md` into code, tests, docs, or `DEV_LOG.md`.
 - **Auth & Security:** Preserve `HttpOnly` + `SameSite=Strict` session cookies (`factiq_session` / `__Host-factiq_session`), `CORS_ORIGIN` checks, rate limits (`backend/internal/httpapi/loginlimit.go`), and RBAC (`admin` vs `viewer` masking & export `403`). Never mutate state on `GET` routes.
-- **Phase 1 Scope:** Pilot target machines are `S-TW-21` and `S-CT-11`. IoT MQTT subscribes only to `Data` and `Event`; production/QC counts come from TodayERP.
+- **Phase 1 Scope:** Pilot target machines are `S-TW-21` and `S-CT-11`. IoT MQTT subscribes only to `jkb/bang_khun_thian/area01/G02/+/event` (one consolidated per-machine event topic, 5 On/Off state pairs); production/QC counts come from TodayERP.
 - **Read Before Write:** Always read the relevant files (including `backend/migrations/` before writing SQL/structs) rather than guessing column names or API shapes.
 - **Verify Before Done:** Run the relevant test/lint/build commands after your final edit and report only observed results.
 

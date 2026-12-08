@@ -7,7 +7,7 @@
 
 ## Conventions & Constraints
 - **Database & Migrations:** Every schema change requires paired `.up.sql` and `.down.sql` files in `migrations/`. Always check existing migrations before writing SQL or mapping rows. For TimescaleDB hypertable queries, filter by timestamp bounds.
-- **MQTT & External Calls:** `ingest` subscribes only to `Data` and `Event` topics (never `ProductOK`, `ProductNG`, `Summary`). Always pass `context.Context` with timeouts/cancellation for DB, MQTT, and TodayERP HTTP calls.
+- **MQTT & External Calls:** `ingest` subscribes only to `jkb/bang_khun_thian/area01/G02/+/event` (machine from `<McCode>`, state pairs paired by payload `timestamp`); never the legacy `Data`, `Event`, `ProductOK`, `ProductNG`, `Summary` topics. Always pass `context.Context` with timeouts/cancellation for DB, MQTT, and TodayERP HTTP calls.
 - **Security & Privacy:** Keep role-based masking (`internal/privacy`) and `admin`-only report export enforced on the server (`403` for `viewer`). Never log tokens, passwords, or raw secrets.
 
 ## Verification

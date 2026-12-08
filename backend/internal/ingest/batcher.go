@@ -3,121 +3,12 @@ package ingest
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
-
-// Kind is the topic a message came from.
-type Kind int
-
-const (
-	KindData Kind = iota
-	KindEvent
-)
-
-// Message is one MQTT message waiting to be written. Ack confirms it to the
-// broker and is called only after the database transaction committed.
-type Message struct {
-	Kind    Kind
-	Topic   string
-	Payload []byte
-	Ack     func()
-}
-
-// prepared is a decoded message: its raw row and, for a mapped Data message,
-// the reading that moves the machine's interval.
-type prepared struct {
-	msg     Message
-	raw     RawRow
-	machine string
-	reading *Reading
-}
-
-func (s *Service) prepare(m Message) (prepared, error) {
-	received := s.now().UTC()
-	switch m.Kind {
-	case KindData:
-		r, err := ParseData(m.Payload)
-		if err != nil {
-			return prepared{}, err
-		}
-		machine := s.resolve(r.MAC, r.MachineID)
-		if machine == "" {
-			s.warnUnmapped(r.MAC, r.MachineID)
-		}
-		p := prepared{msg: m, machine: machine, raw: RawRow{Topic: m.Topic, ObservedAt: r.ObservedAt, ReceivedAt: received,
-			MAC: r.MAC, MachineID: r.MachineID, MachineCode: machine, State: r.State, Payload: m.Payload}}
-		if machine != "" {
-			p.reading = &r
-		}
-		return p, nil
-	case KindEvent:
-		e, err := ParseEvent(m.Payload)
-		if err != nil {
-			return prepared{}, err
-		}
-		machine := s.resolve(e.MAC, e.MachineID)
-		if machine == "" {
-			s.warnUnmapped(e.MAC, e.MachineID)
-		}
-		// Events are stored raw with their cause; the Data heartbeat is the one
-		// source of state, so they do not move intervals.
-		return prepared{msg: m, machine: machine, raw: RawRow{Topic: m.Topic, ObservedAt: e.ObservedAt, ReceivedAt: received,
-			MAC: e.MAC, MachineID: e.MachineID, MachineCode: machine, Cause: e.Cause, Event: e.Event, Payload: m.Payload}}, nil
-	}
-	return prepared{}, fmt.Errorf("unknown message kind %d", m.Kind)
-}
-
-// apply writes a batch in one transaction: the raw rows by COPY, then the
-// interval changes in message order. If anything fails the Tracker is put back,
-// so the same batch can be tried again.
-func (s *Service) apply(ctx context.Context, batch []prepared) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	saved := s.Tracker.Export()
-	err := s.applyLocked(ctx, batch)
-	if err != nil {
-		s.Tracker.Import(saved)
-	}
-	return err
-}
-
-func (s *Service) applyLocked(ctx context.Context, batch []prepared) error {
-	rows := make([]RawRow, len(batch))
-	var changes []Change
-	for i, p := range batch {
-		rows[i] = p.raw
-		if p.reading == nil {
-			continue
-		}
-		at := p.reading.ObservedAt
-		if skew := p.raw.ReceivedAt.Sub(at); skew > MaxClockSkew || skew < -MaxClockSkew {
-			s.Log.Warn("device clock off; using receive time", "machine", p.machine, "skew", skew.Round(time.Second).String())
-			at = p.raw.ReceivedAt
-		}
-		if c, ok := s.Tracker.Observe(p.machine, p.reading.State, at); ok { // out of order: raw row only
-			changes = append(changes, c)
-		}
-	}
-	tx, err := s.Store.Pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
-	if err := copyRaw(ctx, tx, rows); err != nil {
-		return fmt.Errorf("store raw telemetry: %w", err)
-	}
-	for _, c := range changes {
-		if err := writeChange(ctx, tx, c); err != nil {
-			return err
-		}
-	}
-	return tx.Commit(ctx)
-}
 
 // Batcher buffers messages in a bounded channel and writes them in bulk every
 // Interval. A full buffer blocks Submit, which holds back the broker callback
@@ -221,19 +112,9 @@ func (b *Batcher) flush(ctx context.Context, batch []Message) {
 
 // flushOnce reports whether the batch is finished (stored, or dropped as unreadable).
 func (b *Batcher) flushOnce(ctx context.Context, batch []Message) bool {
-	var ok []prepared
+	ok := make([]prepared, 0, len(batch))
 	for _, m := range batch {
-		p, err := b.Svc.prepare(m)
-		if err != nil {
-			// Unreadable messages can never succeed; acknowledge to stop redelivery.
-			b.Svc.Log.Warn("dropping unreadable message", "topic", m.Topic, "error", err)
-			m.Ack()
-			continue
-		}
-		ok = append(ok, p)
-	}
-	if len(ok) == 0 {
-		return true
+		ok = append(ok, b.Svc.prepare(m)) // rejects are kept raw and acknowledged with the batch
 	}
 	actx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()

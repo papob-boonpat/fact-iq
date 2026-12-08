@@ -25,7 +25,7 @@ items 1-6, 9, and 10 can change the schema or the figures.
 | 6   | `from_date`/`to_date` filter on `started_at` (inclusive bounds)                                                                                                                                                                                                                     | Soft-delete scope must follow the real filter                                                                                                                                                                               |
 | 7   | Authentication is a bearer token (`Authorization: Bearer <token>`) or `X-API-Key`                                                                                                                                                                                                   | Change `client.HTTP.get`                                                                                                                                                                                                    |
 | 8   | Zone-less ERP times are Bangkok wall clock (`Asia/Bangkok`, `+07:00`)                                                                                                                                                                                                               |                                                                                                                                                                                                                             |
-| 9   | Factory IoT box publishes to root topics `Data` (state/heartbeat) and `Event` (edge transitions) using nested `data.*` / `Event.*` JSON. `ProductOK`, `ProductNG`, and `Summary` are ignored. Devices resolve to `machine_code` via `iot_devices` (`MACLan1` / `Product.MachineID`) | Adapt `telemetry` normalizer and device mapping                                                                                                                                                                             |
+| 9   | Factory IoT box publishes **one consolidated topic per machine**: `jkb/bang_khun_thian/area01/G02/<McCode>/event` (flat JSON: `timestamp`, `macLan1`, `machineId`, `event`, `eventTime`, `partId`, `lotId`, `user`, `cause`). Ten `event` values form five On/Off state pairs (Power, Running, Minor Stop, Break Down, Planned Break). It replaces the old `Data` / `Event` / `ProductOK` / `ProductNG` / `Summary` topics, and there is **no periodic heartbeat** in the new stream. Machines resolve via `<McCode>` / `machineId` (`core.target_machines`), cross-checked with `macLan1` (`iot.machine_id_mapping`) | Adapt `ingest` parser, tracker and migration `0004`; confirm with the box vendor whether a heartbeat or state snapshot exists (see 4.A, risk R-1) |
 | 10  | QC rows carry the same `part_no` and `process_name` as the production sessions, and every produced process gets its own QC. Confirm whether TodayERP records QC only under `"FQC"` or at lot level, and how rework (`งานแก้`) is encoded                                            | **Q disappears**: groups do not join, lots stay pending, then `OUT_OF_RANGE`. Add a configurable lot-level `(lot_no, part_no)` QC fallback if QC is recorded only at `"FQC"`. Check spelling, spacing and case in real data |
 
 ## 2. Differences from the current repository
@@ -34,7 +34,7 @@ items 1-6, 9, and 10 can change the schema or the figures.
 | :----------------------- | :------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Sync frequency           | `plan.md` Phase 5: hourly                                                        | 3 times a day (06:30, 14:30, 22:30 Bangkok), as the new requirement says                                                                                                                                                                   |
 | QC polling window        | 60 days                                                                          | **90 days** (`ERP_QC_WINDOW_DAYS=90`, configurable), reflecting real TodayERP QC delays of ~90-110 days                                                                                                                                    |
-| IoT topic format         | Generic `factiq/v1/machines/{code}/state`                                        | Factory box topics `Data` and `Event` mapped via `iot_devices` (`MACLan1` / `Product.MachineID` -> `mc_code`)                                                                                                                              |
+| IoT topic format         | Root topics `Data` and `Event`, `$share/factiq_workers/...`, heartbeat-driven `RUN/STOP/UNKNOWN` | Single topic filter `jkb/bang_khun_thian/area01/G02/+/event`; machine from `<McCode>`; five On/Off state pairs paired by `timestamp`; no heartbeat, so `UNKNOWN` comes from missing pairs, stale open states and gaps (section 4.A) |
 | A01 types                | 5 codes including `NO_MC`; the requirement lists 4 rules                         | All 5 kept. Machine-filtered sessions cannot lack a machine, so `NO_MC` comes only from plan rows (if plans carry `machine_code`). The 64 `NO_MC` demo items cannot be reproduced from sessions; that would need an unfiltered audit fetch |
 | `OVERLAP_MC` and merging |                                                                                  | Concurrent operators are both merged for time **and** listed for review                                                                                                                                                                    |
 | QC status                | Three Thai labels in `domain.QCStatus`                                           | DB codes mapped by `reconcile.QCState.Label`. `OUT_OF_RANGE` = no QC after `ERP_QC_WINDOW_DAYS` (default 90 days) past production. Confirm what demo data means by "นอกช่วงรายงาน QC"                                                      |
@@ -48,7 +48,7 @@ items 1-6, 9, and 10 can change the schema or the figures.
 
 ```
 TodayERP ──► syncer ──► client + pool ──► staging (Layer 1) ─┐
-MQTT (Data/Event) ──► telemetry ──► memory buffer ──► intervals ┤
+MQTT (G02/+/event) ──► validate ──► raw + events (one tx) ──► derive per machine ──► sessions + intervals ┤
                                                                 ▼
                                            recompute_queue (machine, date)
                                                                 ▼
@@ -65,7 +65,7 @@ backend/
     staging/             raw upsert and soft-delete (SQL included)
     reconcile/           A01 rules, lot quality, interval merge, production lots
     snapshot/            machine and operator snapshots, dirty-queue processor
-    telemetry/           Data/Event normalizer, device mapping, state intervals
+    telemetry/           event-topic validator, device mapping, pairing engine, sessions and state intervals
 ```
 
 To add while implementing: `internal/erp/postgres` (all `Store`/`State`/`Queue`/`Telemetry`
@@ -91,27 +91,79 @@ Layer 3 snapshot tables serve sub-second dashboard queries directly.
 
 ## 4. Sync and Telemetry Pipelines
 
-### IoT MQTT ingestion (`Data` and `Event` topics)
+### 4.A IoT MQTT ingestion (single consolidated `event` topic)
 
-1. **Topics:** Subscribe to `Data` (primary state & heartbeat) and `Event`
-   (immediate edge transitions) using shared subscription `$share/factiq_workers/...`
-   with QoS 1 persistent sessions. Drop `ProductOK`, `ProductNG`, and `Summary`.
-2. **Device resolution:** Resolve `MACLan1` (primary) or `Product.MachineID` /
-   `Log.MachineID` (secondary) through `iot_devices` to FactIQ `machine_code`
-   (e.g. `S-TW-21`, `S-CT-11`). Unmapped devices are logged and quarantined
-   rather than polluting target machine timelines.
-3. **Timestamps, buffering & states:**
-   - Parse `data.timestamp` and `Event.timestamp` as UTC Unix Epoch milliseconds.
-   - Parse `Event.Log.TimeEvent` (`"YYYY-MM-DD,HH:mm"`) in `Asia/Bangkok` (`+07:00`).
-   - Buffer incoming messages in a bounded memory channel and flush via `pgx`
-     bulk insert every 1–2 seconds into TimescaleDB, acknowledging MQTT QoS 1
-     packets only after the PostgreSQL transaction commits.
-   - Derive `RUN` from `Machine.Running == true` (or `Machine.Status == "ON"`),
-     and `STOP` otherwise. Never infer "Breakdown" from `Machine.BreakDown`
-     unless an explicit cause code is supplied.
-   - **Heartbeat watchdog:** If no `Data` message arrives for a mapped active
-     machine within `MQTT_UNKNOWN_TIMEOUT_SEC` (default `60s`), close the open
-     interval and emit an `UNKNOWN` interval.
+**Topic and routing**
+
+1. **Subscription:** `jkb/bang_khun_thian/area01/G02/+/event` (config `MQTT_TOPIC_FILTER`), QoS 1, persistent session, wrapped as `$share/<MQTT_SHARE_GROUP>/<filter>` when a share group is set. The `Data`, `Event`, `ProductOK`, `ProductNG` and `Summary` subscriptions are removed. Production and QC counts still come only from TodayERP.
+2. **Machine from the topic:** `<McCode>` is the 5th topic level (`area01/G02` are fixed prefix levels; a topic with a different depth or prefix is dropped and counted). `<McCode>` must equal payload `machineId`; a mismatch is quarantined (`TOPIC_MISMATCH`), not guessed.
+3. **Machine resolution:** `machineId` must exist in `core.target_machines` and be active. `macLan1` is cross-checked against `iot.machine_id_mapping`: unknown MAC on a known machine is accepted with a warning counter; a MAC mapped to a *different* machine is quarantined (`MAC_MISMATCH`). Anything unattributable is stored raw with `machine_code = NULL` and never reaches a timeline.
+4. **No in-memory state, no shards:** a shared subscription gives no per-machine ordering across processes, so nothing is derived from arrival order. One transaction per batch appends the raw rows, inserts the events (`ON CONFLICT DO NOTHING`), then **re-derives each machine that got a new event** from `iot.machine_state_events` under `pg_advisory_xact_lock(hashtext(machine))`. `ingest.Derive` is a pure function used by the live path, the stale sweep and the rebuild, so a late, duplicate or re-ordered message gives the same result as a clean run. The Batcher (bounded channel, bulk insert, ack after commit) is unchanged.
+
+**Payload validation (`ParseEvent`)**
+
+All nine keys must be present; unknown extra keys are ignored but kept in `payload`.
+
+| Field | Rule |
+| :-- | :-- |
+| `timestamp` | JSON integer, Unix epoch **ms**, > 0 and not more than `MaxClockSkew` (5 min) in the future. Authoritative time for pairing and durations |
+| `macLan1` | non-empty string, `AA:BB:CC:DD:EE:FF` (case-insensitive, normalised upper-case) |
+| `machineId` | non-empty string, equals topic `<McCode>` |
+| `event` | exactly one of the ten values below (case-sensitive after trim); anything else is quarantined `UNKNOWN_EVENT` |
+| `eventTime` | RFC 3339 with offset. Stored for audit; if it differs from `timestamp` by more than 2 s (`EventTimeTolerance`) it is flagged `TIME_DISAGREE` but `timestamp` still wins |
+| `partId`, `lotId` | string; `""` becomes NULL (project rule: empty code is nil) |
+| `user`, `cause` | string **or `null`**; `""`, `"**"` or whitespace become NULL (reuse `cleanCause`) |
+
+Rejected messages are stored in `iot.raw_machine_telemetry` with `reject_reason` (so nothing is lost) and are acknowledged; they must not block the queue or be redelivered forever.
+
+**Event vocabulary (5 pairs / 10 events)**
+
+| Category (`state_category`) | On event | Off event |
+| :-- | :-- | :-- |
+| `POWER` | `Machine On` | `Machine Off` |
+| `RUNNING` | `Machine Running On` | `Machine Running Off` |
+| `MINOR_STOP` | `Machine Minor Stop On` | `Machine Minor Stop Off` |
+| `BREAKDOWN` | `Machine Break Down On` | `Machine Break Down Off` |
+| `PLANNED_BREAK` | `Machine Break On` | `Machine Break Off` |
+
+**State model.** Each category is an independent On/Off flag, paired per machine and category by `timestamp` into **sessions** (`iot.machine_state_sessions`). Sessions are the audit record; **KPIs read the exclusive timeline** (`iot.machine_state_intervals`), resolved from the open flags by this priority (**owner to confirm, risk R-2**):
+
+`OFF` (power off) > `PLANNED_BREAK` > `BREAKDOWN` > `MINOR_STOP` > `RUN` > `IDLE` (power on, nothing else on). No data covering a span = `UNKNOWN`.
+
+Only `RUN` counts as runtime. `IDLE`, `MINOR_STOP` and `BREAKDOWN` are unplanned stop time. `PLANNED_BREAK` and `OFF` are reported separately and are never added to `stop_min`. A breakdown is now an explicit machine event, so it may be shown as "Breakdown"; a null `cause` is shown as "ไม่ระบุสาเหตุ" and never attributed to an operator.
+
+**Pairing and edge cases** (all deterministic; the rebuild from raw events is the single source of truth)
+
+| # | Case | Rule |
+| :-- | :-- | :-- |
+| P1 | Exact duplicate (same machine, `event`, `timestamp`; QoS 1 redelivery) | Raw table is append-only (COPY); `machine_state_events` has `ON CONFLICT DO NOTHING`, and a batch with no new event triggers no re-derivation |
+| P2 | On while that category is already On (different `timestamp`) | Keep the earlier start; count `DUPLICATE_ON`; context (`partId`/`lotId`/`user`/`cause`) of the later message is still recorded on the event row |
+| P3 | Off with no open On (orphan Off) | Record the event; the span before it is **not** invented: it stays `UNKNOWN`. A zero-length session (`started_at = ended_at = Off time`, `status = ORPHAN_OFF`) is kept so it can be counted |
+| P4 | On never followed by Off (missing pair) | Stays open until closed by: (a) `Machine Off`, which closes every child category at its timestamp (`close_reason = POWER_OFF`); (b) the next day's ERP session end is **not** used; (c) `MQTT_MAX_OPEN_STATE_HOURS` (default 24) elapsed: synthetic close (`STALE_OPEN`), remainder `UNKNOWN`; (d) the same category's next Off |
+| P5 | Out of order or late event | No reorder window: the machine is re-derived from the stored events, replaying from `MQTT_MAX_OPEN_STATE_HOURS` before the earliest new event (plus the last Power event before that) and rewriting from the interval that contains it. Result equals in-order delivery (test `TestDeriveSameResultForAnyDeliveryOrder`) |
+| P6 | Same `timestamp`, different events (e.g. Running Off + Minor Stop On at the same ms) | Order by (`timestamp`, Off before On, then arrival sequence) so a hand-over never produces a negative or double-counted span |
+| P7 | `partId` / `lotId` change mid-session | Every event carries current context. If it differs from the open interval's, the interval is **split at that `timestamp`** (same state, new part/lot); sessions keep their original start and store first/last context. Time is attributed to the lot that was active in each slice. `partId`/`lotId` NULL after non-NULL also splits |
+| P8 | Cold start / worker restart | Open sessions and the open interval are reloaded from the database (`Restore`); never assume RUN/STOP across the downtime |
+| P9 | Future or very old `timestamp` | Future beyond 5 min (`MaxClockSkew`): quarantine `CLOCK_SKEW`. Past timestamps are **never** replaced by the receive time: an offline box may replay a backlog, and it goes through P5 |
+| P10 | `Machine Off` then `Running On` with no `Machine On` | Running wins evidence: power is treated as On from that instant (`IMPLIED_POWER_ON` counter), because the machine is demonstrably running |
+
+**No heartbeat consequence.** The old 60-second `UNKNOWN` watchdog is removed: silence is normal for a machine that stays in one state for hours. `UNKNOWN` now means: before the first known event, orphan Off, stale open state (P4c), unattributable events, or a declared broker/worker outage window. Risk R-1: a dead box or cut network is indistinguishable from a quiet machine, so A may be overstated; mitigation is a vendor heartbeat / state snapshot, or cross-checking the ERP session end (a session closed in ERP while the machine still shows RUN raises an A01-style review item).
+
+**Buffering and acknowledgement (unchanged).** Bounded channel, bulk insert every 1-2 s, MQTT QoS 1 ack only after the transaction commits; interval rebuild is idempotent.
+
+### 4.B Database changes (migration `0004_single_event_topic`, paired up/down)
+
+Additive over `0001`/`0002`; `iot.raw_machine_telemetry` keeps its 90-day retention and legacy `Data`/`Event` rows age out. Read the existing columns before writing the SQL.
+
+- **`iot.raw_machine_telemetry`:** add `event_code`, `event_ts_ms`, `event_time`, `part_id`, `lot_id`, `event_user`, `reject_reason`. `observed_at` = the device `timestamp` (receive time for a rejected message). **Append-only with no unique index**: it is written with COPY, which has no `ON CONFLICT`, and de-duplication happens in `machine_state_events`. Keeps the 90-day retention.
+- **`iot.machine_state_events`** (parsed, attributed events only; source of truth for rebuilds, **no retention**): `state` becomes nullable (legacy rows), add `event_code`, `state_category`, `transition`, `part_id`, `lot_id`, `event_user`, `cause`, `event_time`. The old primary key is replaced by unique index `(machine_code, observed_at, event_code)`, because two different events can share a millisecond (P6).
+- **New `iot.machine_state_sessions`** (one row per On/Off pair): `machine_code`, `state_category`, `started_at`, `ended_at` (NULL while open), `status` (`OPEN`, `CLOSED`, `ORPHAN_OFF`, `SYNTHETIC_CLOSE`), `close_reason` (`OFF_EVENT`, `POWER_OFF`, `STALE_OPEN`, `REBUILD`), `start_part_id`, `start_lot_id`, `end_part_id`, `end_lot_id`, `start_user`, `end_user`, `cause`, `duration_sec` (stored on close). Hypertable on `started_at`; unique `(machine_code, state_category, started_at)`; `CHECK (ended_at IS NULL OR ended_at >= started_at)`.
+- **`iot.machine_state_intervals`** (exclusive timeline, what Layer 2 reads): widen `state` to `RUN, IDLE, MINOR_STOP, BREAKDOWN, PLANNED_BREAK, OFF, UNKNOWN` (legacy `STOP` still allowed and counted as stop); add `part_id`, `lot_id`; the existing `reason_code` holds the `cause` of a BREAKDOWN / MINOR_STOP. **Every interval is cut at Bangkok midnight** (including the open one, which ends at the time of the last derivation), because Layer 2 scans only one day either side of a day; without a heartbeat a weekend `OFF` would otherwise be lost. Primary key stays `(machine_code, started_at)`.
+- **`oee.daily_machine_oee_snapshots`:** add `minor_stop_min`, `breakdown_min`, `event_break_min`, `off_min` (all `NUMERIC(10,2) NOT NULL DEFAULT 0`, `>= 0`). `break_min` already exists (the scheduled calendar break), so the `PLANNED_BREAK` state is `event_break_min`. The identity check becomes `abs(erp_min - run_min - stop_min - event_break_min - off_min - unknown_min) <= 0.05` and `stop_min >= minor_stop_min + breakdown_min`. `CalcVersion` is 2. **Owner decision D-1:** whether planned-break and power-off minutes *inside* an ERP session stay out of the A denominator. Default: the A formula is unchanged and the new columns are informational.
+- **Lot attribution:** `lot_id` on intervals lets M02/Pareto show stop reasons per lot; it is **not** used to replace ERP `lot_no` for production counts.
+- **Rebuild:** `worker -rebuild-intervals CODE:YYYY-MM-DD` re-derives sessions and intervals from `iot.machine_state_events` from that date to now (events are not subject to the 90-day raw retention). The same derivation runs every minute as a **sweeper**, so open states grow with the clock and a state open longer than `MQTT_MAX_OPEN_STATE_HOURS` is closed as stale (`SYNTHETIC_CLOSE`) even when no message arrives.
+
+**Aggregation alignment.** M02 Gantt: green = `RUN`, red = `IDLE`/`MINOR_STOP`/`BREAKDOWN` (tooltip names the type and `cause`), grey = `PLANNED_BREAK`/`OFF`/`UNKNOWN` (hatched for `UNKNOWN`). M02 Pareto groups stop minutes by `BREAKDOWN`/`MINOR_STOP` `cause`, with "ไม่ระบุสาเหตุ" for null. R01 gains `minor_stop_min`, `breakdown_min`, `break_min` columns. M01/M03 keep A and `run_min` unchanged; monthly figures stay `sum(numerator)/sum(denominator)`.
 
 ### ERP triggers
 
@@ -173,9 +225,11 @@ denominator. Merging sweeps the machine's timeline across days, so overlapping
 sessions from different dates still count each minute once. (M02 may clip bars
 at midnight for display.)
 
-**Time.** `erp_min` is the union of session intervals. `run_min`, `stop_min` are
-telemetry inside that union; the rest is `unknown_min`. Only `RUN` counts as
-runtime. Running outside any session is kept as `run_outside_erp_min`. A minute
+**Time.** `erp_min` is the union of session intervals. Telemetry inside that
+union is split by the exclusive interval state: `run_min` (`RUN`), `stop_min`
+(`IDLE` + `MINOR_STOP` + `BREAKDOWN`, with `minor_stop_min` and `breakdown_min`
+kept separately), `event_break_min` (`PLANNED_BREAK`), `off_min` (`OFF`); the rest is
+`unknown_min`. Only `RUN` counts as runtime. Running outside any session is kept as `run_outside_erp_min`. A minute
 shared by several lots is divided between them. Operators each get their own
 full intervals.
 
@@ -246,11 +300,11 @@ sessions by `lot_no` for attribution.
 ## 7. Operations & Production Cloud (DigitalOcean)
 
 - Settings: `DATABASE_URL`, `MQTT_URL`, `MQTT_USERNAME`, `MQTT_PASSWORD`,
-  `MQTT_TOPIC_DATA` (`Data`), `MQTT_TOPIC_EVENT` (`Event`),
-  `MQTT_UNKNOWN_TIMEOUT_SEC` (`60`), `ERP_BASE_URL`, `ERP_API_TOKEN`,
+  `MQTT_TOPIC_FILTER` (`jkb/bang_khun_thian/area01/G02/+/event`), `MQTT_SHARE_GROUP`,
+  `MQTT_MAX_OPEN_STATE_HOURS` (`24`) (replaces `MQTT_TOPIC_DATA`, `MQTT_TOPIC_EVENT`, `MQTT_UNKNOWN_TIMEOUT_SEC`), `ERP_BASE_URL`, `ERP_API_TOKEN`,
   `ERP_BACKFILL_START`, `ERP_SYNC_SCHEDULE` (`06:30,14:30,22:30`),
   `ERP_QC_WINDOW_DAYS` (`90`), `ERP_WORKERS` (`5-10`), `ERP_RATE_PER_SEC`.
-- **Broker & TLS Security:** The bundled Mosquitto config allows anonymous clients in local dev. Before connecting factory devices on DigitalOcean, enforce **MQTTS (TLS port `8883`)**, per-device credentials, and topic ACLs (boxes publish only to `Data`/`Event`; workers subscribe via `$share/factiq_workers/...`).
+- **Broker & TLS Security:** The bundled Mosquitto config allows anonymous clients in local dev. Before connecting factory devices on DigitalOcean, enforce **MQTTS (TLS port `8883`)**, per-device credentials, and topic ACLs (each box publishes only to its own `jkb/bang_khun_thian/area01/G02/<McCode>/event`; workers subscribe read-only to `jkb/bang_khun_thian/area01/G02/+/event` via `$share/factiq_workers/...`).
 - **Network & IP Whitelisting:** Confirm whether `jkb.todayerp.com` requires outbound IP whitelisting and bind a DigitalOcean Reserved IP to the Droplet before production cutover. Restrict Managed PostgreSQL + TimescaleDB to Private VPC access from the Droplet only.
 - **Resilience & Self-Healing:** Configure Docker active healthchecks with an auto-heal watchdog (restarting hung containers within 30s), MQTT QoS 1 broker-side session persistence (acknowledging packets only after PostgreSQL bulk-insert commit) with idempotent interval reconstruction on worker restart, and automated daily backups / PITR on Managed PostgreSQL.
 - **Privacy & Retention:** `employee_name` and `payload` hold personal data: restrict database roles, mask in `service`, and enforce a **90-day** TimescaleDB retention policy on raw telemetry (`iot.raw_machine_telemetry`) while retaining curated `machine_state_intervals`.
@@ -269,7 +323,7 @@ Each step depends on the ones above it.
 
 - [ ] 1.1 Start TimescaleDB; apply up migrations (`0001`, `0002` + 90-day raw telemetry retention policy), then down, then up again
 - [x] 1.2 Add pgx and a migration runner; worker config
-- [ ] 1.3 Fixtures recorded from real responses (`Data`/`Event` MQTT + 3 TodayERP endpoints), employee names anonymised
+- [ ] 1.3 Fixtures recorded from real responses (`.../<McCode>/event` MQTT, all ten events, + 3 TodayERP endpoints), employee names anonymised
 
 **2. Ingestion**
 
@@ -278,10 +332,19 @@ Each step depends on the ones above it.
 - [x] 2.3 `syncer.State`, `Locker`, `Requests`, `Pipeline` (with `ERP_QC_WINDOW_DAYS=90` pending-QC sweep and PostgreSQL `LISTEN/NOTIFY` wake-up)
 - [x] 2.4 Backfill, scheduler (`06:30, 14:30, 22:30`), restart recovery, abandoned-run cleanup
 
-**3. Telemetry**
+**3. Telemetry** (rewritten for the single `.../<McCode>/event` topic)
 
-- [x] 3.1 MQTT subscriber (`Data` & `Event` topics, QoS 1 persistent session) with device mapping (`iot_devices`), bounded memory buffer, bulk PostgreSQL flush, and post-commit acknowledgement
-- [x] 3.2 `IntervalBuilder` (`YYYY-MM-DD,HH:mm` Bangkok parser + 60s `UNKNOWN` watchdog); idempotent rebuild from raw telemetry and dirty marks
+- [x] 3.1-3.2 *(legacy, superseded)* `Data`/`Event` subscriber, `YYYY-MM-DD,HH:mm` parser, 60 s `UNKNOWN` watchdog. Keep the batcher, ack-after-commit and bulk insert; replace the rest
+- [x] 3.3 Migration `0004_single_event_topic` up/down (section 4.B); verify up, down, up on TimescaleDB *(code written; not yet run against a database or broker)*
+- [x] 3.4 Config: replace `MQTT_TOPIC_DATA/EVENT/UNKNOWN_TIMEOUT_SEC` with the settings in section 7; subscribe to `jkb/bang_khun_thian/area01/G02/+/event` (`$share` optional); drop other topics *(code written; not yet run against a database or broker)*
+- [x] 3.5 `ParseEvent` v2: extract `<McCode>` from the topic, validate all nine fields, allow `null` only for `user`/`cause`, 10-value allowlist, quarantine with `reject_reason` (section 4.A) *(code written; not yet run against a database or broker)*
+- [x] 3.6 Machine resolution (`machineId` vs topic vs `core.target_machines`; `macLan1` check against `iot.machine_id_mapping`); no shards or in-memory state (see 4.A item 4) *(code written; not yet run against a database or broker)*
+- [x] 3.7 Pairing engine (`internal/ingest`): five categories, sessions, exclusive priority timeline, P1-P10 edge cases, `part_id`/`lot_id` interval split, advisory-locked rebuild from raw events; delete the heartbeat `Tracker.Sweep` path and the `Data` parser *(code written; not yet run against a database or broker)*
+- [x] 3.8 Write sessions/intervals/events stores; seed open state on restart; stale-open sweeper (`MQTT_MAX_OPEN_STATE_HOURS`) *(code written; not yet run against a database or broker)*
+- [x] 3.9 Layer 2/3: read the widened interval states, populate `minor_stop_min`, `breakdown_min`, `event_break_min`, `off_min`; keep `run_min` unchanged; update the snapshot check constraint and `oee` calculators *(code written; not yet run against a database or broker)*
+- [x] 3.10 API/UI: M02 Gantt labels (state type, `cause`, lot) and Pareto by cause; R01 and the CSV export gain `minor_stop_min`, `breakdown_min`, `event_break_min`. The API keeps its run / stop / rest bands, so the frontend is unchanged apart from the `ComputedDailyOEE` type
+- [ ] 3.11 Record fixtures from the real box for all ten events (anonymise `user`); confirm vendor heartbeat (R-1), priority order (R-2) and break/off treatment in A (D-1) with the owner
+- [x] 3.12 Docs: `AGENTS.md`, `backend/AGENTS.md`, `plan.md` and the `mqtt-erp-debug` skill updated to the single event topic (plan-only change; no Go code changed yet)
 
 **4. Layer 2**
 
@@ -322,14 +385,14 @@ U = unit, I = integration (real TimescaleDB/Mosquitto, stub ERP server).
 | :-- | :-- | :----------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------- |
 | D1  | U   | `finish_qty`/`feed_qty`/`ng_qty`/`actual_ct_min`: `0`, `"0"`, `null`, `""`, absent; string IDs `machine_code`/`lot_no` as `""` | zero, zero, nil, nil, nil; `""` sanitized to nil            |
 | D2  | U   | Quantity `"12.00"`, `"12.5"`, `"abc"`                                                                                          | 12; error; error                                            |
-| D3  | U   | `ended_at` empty, `0000-00-00 00:00:00`, zone-less, RFC 3339; MQTT `Event.Log.TimeEvent` `"2025-09-17,16:03"`                  | nil, nil, Bangkok, as given; `2025-09-17T16:03:00+07:00`    |
+| D3  | U   | `ended_at` empty, `0000-00-00 00:00:00`, zone-less, RFC 3339; MQTT `eventTime` `"2026-12-07T18:22:22+07:00"`                   | nil, nil, Bangkok, as given; parsed with offset, equals `timestamp` instant |
 | D4  | U   | `part_name` with `&amp;`, `&quot;`, Thai numeric entities                                                                      | decoded once; payload unchanged                             |
 | D5  | U   | Missing id; same row with changed `ended_at`; two identical rows; reordered pages                                              | same key; two keys; stable                                  |
 | D6  | U   | `total_pages` 0, 1, 3; exactly 500 and 501 rows                                                                                | all rows, no extra request                                  |
 | D7  | U   | 500 on page 2; error JSON with status 200; total changes; short count; endless pages                                           | `ErrIncomplete`                                             |
 | D8  | U   | Pool with 200 jobs: peak concurrency, one error, one panic, cancel                                                             | at most 10; others finish                                   |
 | D9  | U   | Month chunks across year end, leap February, single day, UTC input near midnight                                               | inclusive, no gap or overlap                                |
-| D10 | U   | MQTT `Data` with `BreakDown: true` and no cause; `ProductOK` / `ProductNG` / `Summary` messages; unmapped `MACLan1`            | `STOP` without breakdown label; ignored; quarantined/logged |
+| D10 | U   | Topic `.../G02/<McCode>/event` vs payload `machineId` equal / different; wrong depth or prefix; legacy `Data`/`Event`/`ProductOK` topics; unmapped or conflicting `macLan1` | accepted; `TOPIC_MISMATCH` quarantine; dropped; not subscribed; warn / `MAC_MISMATCH` |
 
 ### Sync and Layer 1
 
@@ -382,7 +445,41 @@ U = unit, I = integration (real TimescaleDB/Mosquitto, stub ERP server).
 | L6  | U   | One operator, two parts                                                    | two rows                                                                                 |
 | L7  | I   | Session removed                                                            | operator row disappears                                                                  |
 | L8  | I   | New mark while a day is being processed                                    | processed again                                                                          |
-| L9  | I   | Duplicate, late and out-of-order `Data`/`Event` MQTT messages              | same intervals                                                                           |
-| L10 | I   | Heartbeat lost 10 min; database down 10 min; worker killed before DB flush | UNKNOWN gap; no events lost; unacknowledged MQTT QoS 1 messages redelivered on reconnect |
+| L9  | I   | Duplicate, late and out-of-order `event` messages across two consumers | same sessions and intervals as in-order delivery                                         |
+| L10 | I   | Quiet machine 8 h in RUN (no events); stale open state past `MQTT_MAX_OPEN_STATE_HOURS`; database down 10 min; worker killed before DB flush | RUN stays RUN while open; synthetic close then `UNKNOWN`; no events lost; QoS 1 redelivered, P1 dedupes |
 | L11 | I   | Monthly view against `oee.Aggregate` on the same rows                      | A, Q, `work_days`, `pending_days` equal; P too once 6.3 lands                            |
 | L12 | I   | Migration up, down, up                                                     | succeeds                                                                                 |
+
+### Single-topic event ingestion (new)
+
+**Validation**
+
+| ID  |     | Scenario                                                                                                   | Expected                                                         |
+| :-- | :-- | :--------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------- |
+| V1  | U   | The sample payload (`Machine Break Off`, `user` and `cause` null)                                           | parsed; `PLANNED_BREAK` / `OFF` transition; nulls kept as NULL  |
+| V2  | U   | Each of the nine keys missing in turn                                                                      | nine quarantines, `reject_reason` names the field               |
+| V3  | U   | `user` / `cause` = `null`, `""`, `"**"`, `"abc"`; `partId` / `lotId` = `""`                                 | NULL, NULL, NULL, `"abc"`; NULL                                  |
+| V4  | U   | `timestamp` as string, float, 0, negative, 13-digit vs 10-digit (seconds), > 5 min future                  | reject unless 13-digit positive integer within skew             |
+| V5  | U   | `eventTime` zone-less, malformed, differing from `timestamp` by 1 s / 10 s                                  | reject; reject; accepted; `TIME_DISAGREE`, `timestamp` used    |
+| V6  | U   | `event` with other case, trailing space, `"Machine Break"`, `"Machine Pause On"`                            | trimmed match only; otherwise `UNKNOWN_EVENT`                    |
+
+**One case per event (all ten) + pairing**
+
+| ID  |     | Scenario                                                                                                   | Expected                                                         |
+| :-- | :-- | :--------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------- |
+| E1  | U   | Table-driven: each of the 10 `event` values for one machine                                                | maps to the right (`category`, `transition`)                     |
+| E2  | U   | Each category On then Off 10 min later                                                                     | one session per category, `duration_sec = 600`                   |
+| E3  | U   | Power On, Running On, Running Off, Power Off                                                               | intervals `IDLE`, `RUN`, `IDLE`, then `OFF`; sum = span          |
+| E4  | U   | Priority: Running On + Minor Stop On; + Break Down On; + Break On; Power Off while others open             | `MINOR_STOP`; `BREAKDOWN`; `PLANNED_BREAK`; `OFF`, children closed `POWER_OFF` |
+| E5  | U   | Break Down On with `cause = null`, then `cause = "ไฟตก"`                                                    | both stored; Pareto shows "ไม่ระบุสาเหตุ" and the cause          |
+| P1t | U   | Exact duplicate message (same machine, event, `timestamp`)                                                  | one raw row, no state change                                     |
+| P2t | U   | Running On twice, 1 min apart                                                                              | one session from the first; `DUPLICATE_ON` = 1                   |
+| P3t | U   | Running Off with nothing open; after a restart with no history                                             | `ORPHAN_OFF`; preceding span `UNKNOWN`, not RUN                  |
+| P4t | U   | Minor Stop On with no Off; then Power Off; then (separate) 24 h passes                                      | closed by `POWER_OFF`; closed `STALE_OPEN` then `UNKNOWN`        |
+| P5t | I   | Same 20 events shuffled (also split over two transactions), with a 1-hour-late event                               | identical sessions/intervals after rebuild                       |
+| P6t | U   | Running Off and Minor Stop On at the same millisecond (both orders of arrival)                              | same result, no negative or overlapping span                     |
+| P7t | U   | `lotId` changes from `PN1` to `PN2` on a Running On/Off; `partId` null after non-null                       | RUN interval split at that `timestamp`; session keeps first/last |
+| P8t | I   | Worker restart mid-session, then Off arrives                                                                | session closed with the original start; no gap                   |
+| P10t| U   | Running On while Power is Off                                                                              | power implied On; `IMPLIED_POWER_ON` = 1                         |
+| K1  | I   | Day with RUN 300, IDLE 20, MINOR_STOP 10, BREAKDOWN 30, PLANNED_BREAK 60, OFF 60, UNKNOWN 0 inside ERP    | `run_min` 300; `stop_min` 60 (10 / 30 broken out); `event_break_min` 60; `off_min` 60; identity within 0.05 |
+| K2  | I   | A for the day in K1 and for a month of such days                                                           | `run_min / (planned + ot)`; month = sum / sum, never mean of %   |

@@ -46,7 +46,7 @@
 - **Availability ($A$ — สัดส่วนเวลาเดินเครื่อง):**
   $$A = \frac{\text{run\_min}}{\text{planned\_min} + \text{ot\_min}}$$
   - ใช้เฉพาะเวลาสถานะ **`RUN`** จากกล่อง IoT[span_8](start_span)[span_8](end_span)
-  - ช่วงสัญญาณขาดหาย (**`UNKNOWN`**) ให้แยกเก็บต่างหาก **ห้ามนำมานับรวมเป็น `run_min` หรือ `stop_min`**[span_9](start_span)[span_9](end_span)
+   - ช่วงที่ไม่มีข้อมูลรองรับ (**`UNKNOWN`**) ให้แยกเก็บต่างหาก **ห้ามนำมานับรวมเป็น `run_min` หรือ `stop_min`**; `stop_min` = `IDLE` + `MINOR_STOP` + `BREAKDOWN` ส่วน `PLANNED_BREAK` (`event_break_min`) และ `OFF` (`off_min`) แยกคอลัมน์ ไม่รวมใน `stop_min`[span_9](start_span)[span_9](end_span)
 - **Performance ($P$ — ความเร็วเทียบมาตรฐาน):**
   $$P = \frac{\text{ideal\_min}}{\text{rated\_run\_min}} = \frac{\sum (\text{std\_cycle\_min} \times \text{finish\_qty})}{\text{rated\_run\_min}}$$
   - `rated_run_min` นับเฉพาะเวลาเดินเครื่องของงานที่มีค่ามาตรฐาน (`std_cycle_min`) กำกับอยู่เท่านั้น เพื่อไม่ให้งานที่ยังไม่มีเวลามาตรฐานไปกดค่า $P$ ให้ต่ำกว่าความเป็นจริง[span_10](start_span)[span_10](end_span)
@@ -78,12 +78,13 @@
 1. **ห้ามเฉลี่ยค่า `%` โดยตรง (No Averaging of Percentages):** การสรุปผลรายเดือนหรือหลายวัน ต้องเก็บตัวตั้งและตัวหารไว้ใน Snapshot แล้วนำ $\frac{\sum \text{Numerator}}{\sum \text{Denominator}}$ มาหารกันใหม่เสมอ[span_35](start_span)[span_35](end_span)[span_36](start_span)[span_36](end_span)
 2. **การรวมเวลาทับซ้อน (`Interval Merging` สำหรับ `erp_min`):** หากพนักงานหลายคนสแกนเปิดจ็อบบนเครื่องเดียวกันในช่วงเวลาซ้อนทับกัน ต้องยุบรวมช่วงเวลาที่ทับซ้อนก่อนเทียบกับเวลาเดินเครื่อง (`run_min`) ในหน้า M02/M03 เพื่อไม่ให้นับเวลาเครื่องซ้ำ[span_37](start_span)[span_37](end_span)[span_38](start_span)[span_38](end_span)
 3. **การจัดการตัวหารเป็นศูนย์ (`Division by Zero`):** หากตัวหาร $\le 0$ หรือไม่มีข้อมูลตั้งต้น ให้คืนค่า `null` และแสดงเป็น `-` (ห้ามแสดง `0%` หรือ `NaN`)[span_39](start_span)[span_39](end_span)
-4. **ไม่ตัดสินสาเหตุโดยไม่มีข้อมูลรองรับ:** ห้ามระบุว่า **"เครื่องเสีย (Breakdown)"** จากสัญญาณหยุด (`STOP`) ของกล่อง IoT เพียงอย่างเดียว และในหน้า M03 ให้แสดงส่วนต่างเวลา ERP vs เครื่องเดินควบคู่กับหมายเหตุโดยไม่ตัดสินเป็นความผิดพนักงานอัตโนมัติ[span_40](start_span)[span_40](end_span)[span_41](start_span)[span_41](end_span)
+4. **ไม่ตัดสินสาเหตุโดยไม่มีข้อมูลรองรับ:** แสดง **"เครื่องเสีย (Breakdown)"** ได้เฉพาะเมื่อกล่องส่ง Event `Machine Break Down On` อย่างชัดเจน (ห้ามอนุมานจากการหยุดทั่วไป); หาก `cause` เป็น `null` ให้แสดง "ไม่ระบุสาเหตุ" และในหน้า M03 ให้แสดงส่วนต่างเวลา ERP vs เครื่องเดินควบคู่กับหมายเหตุโดยไม่ตัดสินเป็นความผิดพนักงานอัตโนมัติ[span_40](start_span)[span_40](end_span)[span_41](start_span)[span_41](end_span)
 
 
 ### 3.4 สถาปัตยกรรมแบบ Lean (PostgreSQL / TimescaleDB อย่างเดียว — ไม่ใช้ Redis)
 
-- **MQTT:** Subscribe `Data` และ `Event` ผ่าน Shared Subscription `$share/factiq_workers/...` (ไม่รับ `ProductOK`, `ProductNG`, `Summary`), แปลง `MACLan1` / `Product.MachineID` เป็น `machine_code` ผ่าน `iot_devices`, เก็บใน Go channel แบบมีขนาดจำกัดแล้ว Bulk Insert ด้วย `pgx` ทุก 1–2 วินาที และ **ACK QoS 1 หลัง Transaction Commit เท่านั้น**
+- **MQTT (Topic เดียว):** Subscribe `jkb/bang_khun_thian/area01/G02/+/event` (เลิกใช้ `Data`, `Event`, `ProductOK`, `ProductNG`, `Summary`) ดึงรหัสเครื่องจาก `<McCode>` ต้องตรงกับ `machineId` ใน payload และตรวจ `macLan1` กับ `iot.machine_id_mapping`; Validate ครบ 9 ฟิลด์ (`timestamp`, `macLan1`, `machineId`, `event`, `eventTime`, `partId`, `lotId`, `user`, `cause` — `user`/`cause` เป็น `null` ได้); `event` มี 10 ค่า = 5 คู่ On/Off (Power, Running, Minor Stop, Break Down, Planned Break); เก็บใน Go channel แบบมีขนาดจำกัดแล้ว Bulk Insert ด้วย `pgx` ทุก 1–2 วินาที และ **ACK QoS 1 หลัง Transaction Commit เท่านั้น**
+- **State & Duration:** จับคู่ On/Off ต่อหมวดด้วย `timestamp` (Unix ms) เป็น `iot.machine_state_sessions` แล้วแปลงเป็น Timeline แบบไม่ซ้อน (`iot.machine_state_intervals`) ตามลำดับความสำคัญ `OFF > PLANNED_BREAK > BREAKDOWN > MINOR_STOP > RUN > IDLE` (รอเจ้าของระบบยืนยัน); คำนวณใหม่จากตาราง `machine_state_events` (Pure function `ingest.Derive`) เมื่อมี Event มาช้า/ซ้ำ/สลับลำดับ; `partId`/`lotId` เปลี่ยนกลางช่วงให้ตัดช่วงเวลา ณ จุดนั้น; **ไม่มี Heartbeat** จึงเลิก Watchdog 60 วินาที — `UNKNOWN` เกิดจาก Orphan Off, สถานะค้างเกิน `MQTT_MAX_OPEN_STATE_HOURS` หรือไม่มีข้อมูลก่อน Event แรก (รายละเอียด: `backend/docs/erp-ingestion-plan.md` หัวข้อ 4.A/4.B)
 - **Sync ตามคำขอ:** ใช้ PostgreSQL `LISTEN/NOTIFY` (มี Polling เป็น Fallback) ปลุก Worker; จำกัดอัตราเรียก TodayERP ด้วย Token Bucket ในโปรเซส
 - **Dashboard:** Query ตาราง Snapshot (Layer 3) โดยตรง ไม่มี Cache ภายนอก
 - **Retention:** `iot.raw_machine_telemetry` เก็บ 90 วัน (TimescaleDB `add_retention_policy`) ส่วน `iot.machine_state_intervals` เก็บถาวร
@@ -140,7 +141,7 @@
 
 ### Phase 5: IoT MQTT Ingestion & TodayERP Sync Pipeline (สัปดาห์ที่ 5 - 6)
 
-- [x] **Go MQTT Worker (`cmd/worker` + `internal/ingest`):** Subscribe topics `Data`/`Event` บันทึก `iot.raw_machine_telemetry` แยกช่วง `RUN / STOP / UNKNOWN` พร้อม Watchdog (แปลง Format วันที่ `"YYYY-MM-DD,HH:mm"` ใน `Event` และ Epoch ms ใน `Data` เป็น `Asia/Bangkok +07:00` และไม่สรุป Breakdown จาก Flag ของกล่องเพียงอย่างเดียว)
+- [x] *(เวอร์ชันเดิม — ถูกแทนที่ด้วย Phase 5B ด้านล่าง)* **Go MQTT Worker (`cmd/worker` + `internal/ingest`):** Subscribe topics `Data`/`Event` บันทึก `iot.raw_machine_telemetry` แยกช่วง `RUN / STOP / UNKNOWN` พร้อม Watchdog (แปลง Format วันที่ `"YYYY-MM-DD,HH:mm"` ใน `Event` และ Epoch ms ใน `Data` เป็น `Asia/Bangkok +07:00` และไม่สรุป Breakdown จาก Flag ของกล่องเพียงอย่างเดียว)
 - [ ] **Wire TodayERP Sync Pipeline (`cmd/worker` + `internal/erp`):** เชื่อมต่อ `client`, `pool`, `staging`, `syncer` เข้ากับ `cmd/worker` (ดูรายละเอียดใน `backend/docs/erp-ingestion-plan.md`):
   > **สถานะ (ตรวจแล้ว):** ข้อ 2–6 เชื่อมเข้า `cmd/worker` / `cmd/api` ครบและผ่าน unit test + DB verifier (ข้อมูลสังเคราะห์ `ZZ-TEST` บน dev DB, ลบแล้ว). **ค้างอยู่:** ข้อ 1 ยังไม่ได้เทียบกับ JSON จริงของ TodayERP (ชื่อฟิลด์ยังเป็นข้อสมมติ); ทดสอบ R5/R6/R13 (QC back-attribution) ระดับ SQL; RBAC/PDPA ผ่าน HTTP เมื่อ `DATA_STORE=postgres`; ยังไม่ได้รัน worker กับ ERP/MQTT จริง
   1. **Verify Contracts & Rate Limit:** ตรวจสอบ JSON response จริงของ TodayERP (`/api/v1/work-sessions.php`, `daily-plans.php`, `quality-results.php`), เพิ่ม Retry/Backoff/Circuit Breaker ใน `client.HTTP`
@@ -151,6 +152,18 @@
      - บังคับกฎนับ `feed_qty` เพียง 1 ครั้งต่อกลุ่ม `(lot_no, part_no, process_name)`, แปลง `html.UnescapeString` ใน `part_name`, แยก `null` ออกจาก `0` และทำ Interval Merging สำหรับ `erp_min`
   5. **Reconcile & Snapshot Loop:** เชื่อม `oee.recompute_queue` ให้ `reconcile.Engine` และ `snapshot.Processor` ทำงานอัตโนมัติหลัง Sync และคัดกรอง Issue เข้า A01 / สถานะ QC เข้า A02
   6. **API Sync Endpoints (`cmd/api`):** เพิ่ม `POST /api/v1/admin/sync`, `POST /api/v1/sync/requests` และ `GET` สถานะการ Sync
+
+### Phase 5B: ย้ายไป MQTT Topic เดียว `jkb/bang_khun_thian/area01/G02/+/event`
+
+สเปกใหม่: Topic `jkb/bang_khun_thian/area01/G02/<McCode>/event`, Payload `timestamp`, `macLan1`, `machineId`, `event`, `eventTime`, `partId`, `lotId`, `user`, `cause`; `event` 10 ค่า = 5 คู่ (`Machine On/Off`, `Machine Running On/Off`, `Machine Minor Stop On/Off`, `Machine Break Down On/Off`, `Machine Break On/Off`). แผนละเอียดและตาราง Test: `backend/docs/erp-ingestion-plan.md` หัวข้อ 3, 4.A, 4.B, 8 (ข้อ 3.3–3.12)
+
+- [x] **5B.1 Migration `0004_single_event_topic` (up/down):** เพิ่มคอลัมน์ `event_code`, `event_ts_ms`, `event_time`, `part_id`, `lot_id`, `event_user`, `reject_reason` ใน `iot.raw_machine_telemetry` + Unique Index กัน Event ซ้ำ; ขยาย `iot.machine_state_events` / `machine_state_intervals` (สถานะ `RUN, IDLE, MINOR_STOP, BREAKDOWN, PLANNED_BREAK, OFF, UNKNOWN`, เก็บ `part_id`, `lot_id`, `cause`); สร้าง `iot.machine_state_sessions` (คู่ On/Off ต่อหมวด); เพิ่ม `minor_stop_min`, `breakdown_min`, `event_break_min`, `off_min` ใน `oee.daily_machine_oee_snapshots` (`break_min` เดิมคือพักตามปฏิทิน)  และปรับ Check Constraint
+- [x] **5B.2 Consumer & Routing:** เปลี่ยน Config เป็น `MQTT_TOPIC_FILTER` (+ `MQTT_SHARE_GROUP`, `MQTT_MAX_OPEN_STATE_HOURS`), Subscribe Topic เดียว, ดึง `<McCode>` จาก Topic และเทียบกับ `machineId`, ลบ Subscription `Data`/`Event`
+- [x] **5B.3 Schema Validation:** บังคับครบ 9 ฟิลด์ (`null` ได้เฉพาะ `user`, `cause`), `timestamp` เป็น Unix ms จำนวนเต็ม, `eventTime` เป็น RFC 3339 พร้อม Offset, `event` อยู่ใน 10 ค่า; ข้อความที่ไม่ผ่านเก็บ Raw พร้อม `reject_reason` และ ACK (ไม่ให้คิวค้าง)
+- [x] **5B.4 Pairing Engine:** จับคู่ On/Off ต่อหมวดด้วย `timestamp`; รองรับ Duplicate, Orphan Off, On ไม่มี Off (ปิดด้วย Power Off / ค้างเกิน `MQTT_MAX_OPEN_STATE_HOURS`), Out-of-order (Rebuild จาก Raw), Event เวลาเท่ากัน, `partId`/`lotId` เปลี่ยนกลางช่วง, Restart Recovery
+- [x] **5B.5 KPI/OEE Alignment** *(Layer 2/3 + API เสร็จ; คอลัมน์ R01 ยังค้าง)*: Layer 2/3 อ่าน Interval แบบใหม่ → `run_min` (RUN), `stop_min` (IDLE+MINOR_STOP+BREAKDOWN), `event_break_min`, `off_min`, `unknown_min`; ปรับสูตร A เฉพาะถ้าเจ้าของระบบตัดสินใจ (D-1); อัปเดต M02 Gantt/Pareto (แยกตาม `cause`) และคอลัมน์ R01
+- [x] **5B.6 Tests** *(เขียนแล้ว คอมไพล์ผ่าน แต่ยังไม่ได้รัน)*: Unit/Integration ครบ 10 Event (E1–E5, V1–V6, P1t–P10t, K1–K2, D10, L9, L10) และลบ Test ของ Heartbeat/Watchdog/Multi-topic เดิม
+- [ ] **5B.7 Open Items (ต้องคอนเฟิร์ม):** R-1 กล่องมี Heartbeat/State Snapshot หรือไม่ (ไม่มี = เครื่องดับ/เน็ตหลุดแยกจากเครื่องนิ่งไม่ได้); R-2 ลำดับความสำคัญของสถานะซ้อน; D-1 `PLANNED_BREAK`/`OFF` ภายในช่วง ERP นับในตัวหาร A หรือไม่; บันทึก Fixture จริงจากกล่องครบ 10 Event
 
 ### Phase 6: Production Deployment (DigitalOcean), CI/CD & UAT Handover (สัปดาห์ที่ 6)
 

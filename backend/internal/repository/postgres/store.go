@@ -100,6 +100,7 @@ func (s *Store) DailyRecords(ctx context.Context, code string) ([]domain.DailyRe
 	rows, err := s.Pool.Query(ctx, `
 SELECT snapshot_date::text, to_char(snapshot_date, 'YYYY-MM'),
        planned_min::float8, ot_min::float8, erp_min::float8, run_min::float8, stop_min::float8,
+       minor_stop_min::float8, breakdown_min::float8, event_break_min::float8,
        total_qty, ideal_min::float8, rated_run_min::float8, feed_qty, ng_qty, qc_covered_qty, q_status, telemetry_status
 FROM oee.daily_machine_oee_snapshots
 WHERE machine_code = $1 ORDER BY snapshot_date`, code)
@@ -110,11 +111,11 @@ WHERE machine_code = $1 ORDER BY snapshot_date`, code)
 	out := []domain.DailyRecord{}
 	for rows.Next() {
 		var r domain.DailyRecord
-		var planned, ot, erpMin, run, stop, ideal, rated float64
+		var planned, ot, erpMin, run, stop, minor, down, evBreak, ideal, rated float64
 		var qty, coveredQty int64
 		var feed, ng *int64
 		var qState, telemetry string
-		if err := rows.Scan(&r.Date, &r.Month, &planned, &ot, &erpMin, &run, &stop, &qty, &ideal, &rated,
+		if err := rows.Scan(&r.Date, &r.Month, &planned, &ot, &erpMin, &run, &stop, &minor, &down, &evBreak, &qty, &ideal, &rated,
 			&feed, &ng, &coveredQty, &qState, &telemetry); err != nil {
 			return nil, err
 		}
@@ -124,6 +125,7 @@ WHERE machine_code = $1 ORDER BY snapshot_date`, code)
 		r.MonthLabel = fmt.Sprintf("%s %s", monthShort(r.Month), r.Month[:4])
 		if telemetry != "NONE" {
 			r.PlannedMin, r.OTMin, r.ERPMin, r.RunMin, r.StopMin, r.IdealMin = planned, ot, erpMin, run, stop, ideal
+			r.MinorStopMin, r.BreakdownMin, r.EventBreakMin = minor, down, evBreak
 			r.RatedRunMin = &rated
 		}
 		switch qState {
@@ -173,7 +175,7 @@ func (s *Store) Timeline(ctx context.Context, code, date string) (domain.DayTime
 	}
 
 	rows, err := s.Pool.Query(ctx, `
-SELECT started_at, ended_at, state, coalesce(reason_code, '')
+SELECT started_at, ended_at, state, coalesce(reason_code, ''), coalesce(lot_id, '')
 FROM iot.machine_state_intervals
 WHERE machine_code = $1 AND started_at >= $2 AND started_at < $3 AND ended_at > $4
 ORDER BY started_at`, code, start.AddDate(0, 0, -1), end, start)
@@ -182,22 +184,28 @@ ORDER BY started_at`, code, start.AddDate(0, 0, -1), end, start)
 	}
 	for rows.Next() {
 		var a, b time.Time
-		var state, reason string
-		if err := rows.Scan(&a, &b, &state, &reason); err != nil {
+		var state, reason, lot string
+		if err := rows.Scan(&a, &b, &state, &reason, &lot); err != nil {
 			rows.Close()
 			return tl, err
 		}
 		if seg, ok := segment(a, b, start, end); ok {
+			// The API keeps its three bands: run, stop and rest (grey).
 			switch state {
 			case "RUN":
 				seg.State, seg.Label = domain.SegmentRun, "เดินเครื่อง"
-			case "STOP":
-				seg.State, seg.Label = domain.SegmentStop, reason
-				if reason == "" {
-					seg.Label = "หยุดเครื่อง"
-				}
+			case "STOP", "IDLE", "MINOR_STOP", "BREAKDOWN":
+				seg.State = domain.SegmentStop
+				seg.Label = stopLabel(state, reason)
+			case "PLANNED_BREAK":
+				seg.State, seg.Label = domain.SegmentRest, "พักตามแผน"
+			case "OFF":
+				seg.State, seg.Label = domain.SegmentRest, "ปิดเครื่อง"
 			default:
-				seg.State, seg.Label = domain.SegmentRest, "ไม่มีสัญญาณเครื่อง"
+				seg.State, seg.Label = domain.SegmentRest, "ไม่มีข้อมูลสถานะเครื่อง"
+			}
+			if lot != "" {
+				seg.Label += " · ล็อต " + lot
 			}
 			tl.MachineRow = append(tl.MachineRow, seg)
 		}
@@ -229,6 +237,22 @@ ORDER BY started_at`, code, start)
 		}
 	}
 	return tl, srows.Err()
+}
+
+// stopLabel names a stop band. A breakdown with no cause says so; it is never
+// blamed on anyone.
+func stopLabel(state, cause string) string {
+	name := map[string]string{"IDLE": "เปิดเครื่องแต่ไม่เดิน", "MINOR_STOP": "หยุดสั้น", "BREAKDOWN": "เครื่องเสีย"}[state]
+	if name == "" {
+		name = "หยุดเครื่อง"
+	}
+	if state == "BREAKDOWN" || state == "MINOR_STOP" {
+		if cause == "" {
+			return name + " · ไม่ระบุสาเหตุ"
+		}
+		return name + " · " + cause
+	}
+	return name
 }
 
 // segment clips [a, b) to the day and expresses it in minutes from midnight.
@@ -286,7 +310,7 @@ func (s *Store) ParetoReasons(ctx context.Context, code string) ([]domain.Pareto
 SELECT coalesce(nullif(reason_code, ''), 'ไม่ระบุสาเหตุ'),
        round(sum(extract(epoch FROM (ended_at - started_at)) / 60))::int
 FROM iot.machine_state_intervals
-WHERE machine_code = $1 AND state = 'STOP' AND started_at >= $2
+WHERE machine_code = $1 AND state IN ('STOP','MINOR_STOP','BREAKDOWN') AND started_at >= $2
 GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5`, code, time.Now().AddDate(0, 0, -paretoDays))
 	if err != nil {
 		return nil, err

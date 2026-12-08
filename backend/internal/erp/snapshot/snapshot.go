@@ -12,7 +12,7 @@ import (
 )
 
 // CalcVersion is stored on every row; bump it to find rows needing a rebuild.
-const CalcVersion = 1
+const CalcVersion = 2 // 2: break, off, minor-stop and breakdown minutes added
 
 type DayQCState string
 
@@ -72,6 +72,7 @@ func (m MachineDay) DailyRecord() domain.DailyRecord {
 	if m.Telemetry != TelemetryNone {
 		r.PlannedMin, r.OTMin = m.Calendar.PlannedMin, m.Calendar.OTMin
 		r.ERPMin, r.RunMin, r.StopMin = m.Timeline.ERPMin, m.Timeline.RunMin, m.Timeline.StopMin
+		r.MinorStopMin, r.BreakdownMin, r.EventBreakMin = m.Timeline.MinorStopMin, m.Timeline.BreakdownMin, m.Timeline.BreakMin
 		r.IdealMin = m.IdealMin
 		rated := m.RatedRunMin
 		r.RatedRunMin = &rated

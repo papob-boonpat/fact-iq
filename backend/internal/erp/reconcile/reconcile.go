@@ -72,7 +72,9 @@ type Interval struct {
 
 type StateInterval struct {
 	Interval
-	State string // RUN, STOP or UNKNOWN
+	// State is RUN, IDLE, MINOR_STOP, BREAKDOWN, PLANNED_BREAK, OFF or UNKNOWN;
+	// the legacy STOP counts as stop time.
+	State string
 }
 
 // PartStandard is one row of core.part_standards.
@@ -150,9 +152,14 @@ type TimeShare struct {
 
 // Timeline is the merged machine time of one production date. Overlapping
 // sessions are unioned, so no minute is counted twice:
-// ERPMin = RunMin + StopMin + UnknownMin.
+// ERPMin = RunMin + StopMin + BreakMin + OffMin + UnknownMin. StopMin is the
+// unplanned stop time (IDLE + MINOR_STOP + BREAKDOWN, and legacy STOP);
+// MinorStopMin and BreakdownMin are its parts, kept for the Pareto and R01.
+// BreakMin is the PLANNED_BREAK event state, not the calendar break.
 type Timeline struct {
 	ERPMin, RunMin, StopMin, UnknownMin float64
+	MinorStopMin, BreakdownMin          float64
+	BreakMin, OffMin                    float64
 	RunOutsideERPMin                    float64
 	PerLot                              []TimeShare // sums to ERPMin and RunMin
 }

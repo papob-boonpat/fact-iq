@@ -11,6 +11,9 @@ import (
 	"time"
 )
 
+// ingestTopicPrefix is fixed: only this site and area are subscribed.
+const ingestTopicPrefix = "jkb/bang_khun_thian/area01/G02/"
+
 // WorkerConfig holds the settings of cmd/worker and cmd/migrate. The variable
 // names follow factiq_phase_1_dev_spec.md.
 type WorkerConfig struct {
@@ -23,14 +26,15 @@ type WorkerConfig struct {
 	MQTTClientID  string
 	MQTTUsername  string
 	MQTTPassword  string
-	TopicData     string
-	TopicEvent    string
+	// TopicFilter is the wildcard subscription, jkb/bang_khun_thian/area01/G02/+/event.
+	TopicFilter string
 	// MQTTShareGroup subscribes through $share/<group>/<topic>, so several
 	// workers split the messages; empty uses a plain subscription.
 	MQTTShareGroup string
-	// UnknownTimeout is the silence after which a machine is UNKNOWN. This is
-	// the single source of the heartbeat rule.
-	UnknownTimeout time.Duration
+	// MaxOpenState is how long a Running / Minor Stop / Break Down / Break state
+	// may stay open without its Off event before it is closed as stale. The box
+	// sends no heartbeat, so this is the only guard against a missing Off.
+	MaxOpenState time.Duration
 
 	ERPBaseURL    string
 	ERPToken      string
@@ -59,19 +63,18 @@ func LoadWorker() (WorkerConfig, error) {
 		MQTTClientID:   getenv("MQTT_CLIENT_ID", "factiq-worker-1"),
 		MQTTUsername:   os.Getenv("MQTT_USERNAME"),
 		MQTTPassword:   os.Getenv("MQTT_PASSWORD"),
-		TopicData:      getenv("MQTT_TOPIC_DATA", "Data"),
-		TopicEvent:     getenv("MQTT_TOPIC_EVENT", "Event"),
+		TopicFilter:    getenv("MQTT_TOPIC_FILTER", "jkb/bang_khun_thian/area01/G02/+/event"),
 		MQTTShareGroup: getenv("MQTT_SHARE_GROUP", "factiq_workers"),
 		ERPBaseURL:     os.Getenv("TODAYERP_BASE_URL"),
 		ERPToken:       os.Getenv("TODAYERP_API_TOKEN"),
 		ERPAuthScheme:  strings.ToLower(getenv("TODAYERP_AUTH_SCHEME", "bearer")),
 	}
 	var errs []error
-	secs, err := strconv.Atoi(getenv("MQTT_UNKNOWN_TIMEOUT_SEC", "60"))
-	if err != nil || secs < 5 {
-		errs = append(errs, errors.New("MQTT_UNKNOWN_TIMEOUT_SEC must be a whole number of at least 5"))
+	hours, err := strconv.Atoi(getenv("MQTT_MAX_OPEN_STATE_HOURS", "24"))
+	if err != nil || hours < 1 || hours > 168 {
+		errs = append(errs, errors.New("MQTT_MAX_OPEN_STATE_HOURS must be a whole number from 1 to 168"))
 	}
-	c.UnknownTimeout = time.Duration(secs) * time.Second
+	c.MaxOpenState = time.Duration(hours) * time.Hour
 	c.ERPPageLimit, err = strconv.Atoi(getenv("TODAYERP_PAGE_LIMIT", "500"))
 	if err != nil || c.ERPPageLimit < 1 {
 		errs = append(errs, errors.New("TODAYERP_PAGE_LIMIT must be a positive whole number"))
@@ -110,6 +113,9 @@ func (c WorkerConfig) ValidateMQTT() error {
 	u, err := url.Parse(c.MQTTBrokerURL)
 	if err != nil || u.Host == "" || (u.Scheme != "tcp" && u.Scheme != "ssl" && u.Scheme != "tls") {
 		return fmt.Errorf("MQTT_BROKER_URL %q must look like tcp://host:1883", c.MQTTBrokerURL)
+	}
+	if !strings.HasPrefix(c.TopicFilter, ingestTopicPrefix) || !strings.HasSuffix(c.TopicFilter, "/event") {
+		return fmt.Errorf("MQTT_TOPIC_FILTER %q must be %s<McCode or +>/event", c.TopicFilter, ingestTopicPrefix)
 	}
 	return nil
 }

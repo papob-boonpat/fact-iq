@@ -1,7 +1,7 @@
 // Command worker ingests IoT telemetry from MQTT into PostgreSQL.
 //
 // It runs four jobs, each optional when its settings are missing:
-//   - MQTT Data/Event ingestion into raw telemetry and state intervals
+//   - MQTT event ingestion (one topic per machine) into events, On/Off sessions and the state timeline
 //   - the TodayERP sync (backfill, recovery, 06:30/14:30/22:30, on-demand requests)
 //   - the loop that drains oee.recompute_queue into Layer 2/3 snapshots
 //   - the daily maintenance that queues today, yesterday and QC-aged days
@@ -59,7 +59,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return fmt.Errorf("load config: %w", err)
 	}
 	rebuild := flag.Bool("rebuild", false, "queue every snapshot day computed with an older calc_version, then keep running")
-	rebuildIntervals := flag.String("rebuild-intervals", "", "CODE:YYYY-MM-DD:YYYY-MM-DD: rebuild a machine's state intervals from raw telemetry, then exit")
+	rebuildIntervals := flag.String("rebuild-intervals", "", "CODE:YYYY-MM-DD: rebuild a machine's sessions and state timeline from its stored events, from that date to now, then exit")
 	rebuildBelow := flag.Int("rebuild-below", 0, "with -rebuild: queue days with calc_version below this (default: the current version; use a higher number to rebuild everything)")
 	flag.Parse()
 
@@ -135,13 +135,13 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err := cfg.ValidateMQTT(); err != nil {
 		logger.Warn("telemetry ingestion is off", "reason", err.Error())
 	} else {
-		svc := &ingest.Service{Store: store, Tracker: ingest.NewTracker(cfg.UnknownTimeout), Log: logger}
+		svc := &ingest.Service{Store: store, Log: logger, MaxOpenState: cfg.MaxOpenState}
 		if err := svc.Start(ctx); err != nil {
 			return err
 		}
 		batcher := &ingest.Batcher{Svc: svc, Log: logger}
 		start("telemetry-flush", func() { batcher.Run(ctx) })
-		go svc.RunWatchdog(ctx, 10*time.Second)
+		start("state-sweeper", func() { svc.RunSweeper(ctx, time.Minute) })
 		mq, err := connectMQTT(cfg, batcher, logger, ctx)
 		if err != nil {
 			return err
@@ -196,23 +196,15 @@ func connectMQTT(cfg config.WorkerConfig, batcher *ingest.Batcher, logger *slog.
 	// A message is acknowledged to the broker only after its batch committed
 	// (SetAutoAckDisabled + Message.Ack in the batcher), so QoS 1 redelivers
 	// anything a crash left unwritten.
-	handle := func(kind ingest.Kind) mqtt.MessageHandler {
-		return func(_ mqtt.Client, m mqtt.Message) {
-			payload := append([]byte(nil), m.Payload()...)
-			if err := batcher.Submit(ctx, ingest.Message{Kind: kind, Topic: m.Topic(), Payload: payload, Ack: m.Ack}); err != nil {
-				logger.Warn("message not queued; left unacknowledged", "topic", m.Topic(), "error", err)
-			}
+	handle := func(_ mqtt.Client, m mqtt.Message) {
+		payload := append([]byte(nil), m.Payload()...)
+		if err := batcher.Submit(ctx, ingest.Message{Topic: m.Topic(), Payload: payload, Ack: m.Ack}); err != nil {
+			logger.Warn("message not queued; left unacknowledged", "topic", m.Topic(), "error", err)
 		}
 	}
-	filter := func(topic string) string {
-		if cfg.MQTTShareGroup == "" {
-			return topic
-		}
-		return "$share/" + cfg.MQTTShareGroup + "/" + topic
-	}
-	routes := map[string]mqtt.MessageHandler{
-		filter(cfg.TopicData):  handle(ingest.KindData),
-		filter(cfg.TopicEvent): handle(ingest.KindEvent),
+	filter := cfg.TopicFilter
+	if cfg.MQTTShareGroup != "" {
+		filter = "$share/" + cfg.MQTTShareGroup + "/" + filter
 	}
 	opts := mqtt.NewClientOptions().
 		AddBroker(cfg.MQTTBrokerURL).
@@ -226,13 +218,11 @@ func connectMQTT(cfg config.WorkerConfig, batcher *ingest.Batcher, logger *slog.
 		SetConnectTimeout(10 * time.Second).
 		SetCleanSession(false).
 		SetOnConnectHandler(func(c mqtt.Client) {
-			for topic, h := range routes {
-				if t := c.Subscribe(topic, 1, h); t.Wait() && t.Error() != nil {
-					logger.Error("subscribe failed", "topic", topic, "error", t.Error())
-					continue
-				}
-				logger.Info("subscribed", "topic", topic)
+			if t := c.Subscribe(filter, 1, handle); t.Wait() && t.Error() != nil {
+				logger.Error("subscribe failed", "topic", filter, "error", t.Error())
+				return
 			}
+			logger.Info("subscribed", "topic", filter)
 		}).
 		SetConnectionLostHandler(func(_ mqtt.Client, err error) {
 			logger.Warn("mqtt connection lost, reconnecting", "error", err)
@@ -245,23 +235,22 @@ func connectMQTT(cfg config.WorkerConfig, batcher *ingest.Batcher, logger *slog.
 	return c, nil
 }
 
-// rebuildStateIntervals replays raw telemetry into machine_state_intervals.
+// rebuildStateIntervals re-derives a machine's sessions and timeline from its
+// stored events, from the given Bangkok date to now.
 func rebuildStateIntervals(ctx context.Context, store ingest.Store, cfg config.WorkerConfig, logger *slog.Logger, spec string) error {
 	parts := strings.Split(spec, ":")
-	if len(parts) != 3 {
-		return errors.New("-rebuild-intervals wants CODE:YYYY-MM-DD:YYYY-MM-DD")
+	if len(parts) != 2 {
+		return errors.New("-rebuild-intervals wants CODE:YYYY-MM-DD")
 	}
-	from, err1 := time.ParseInLocation(time.DateOnly, parts[1], reconcile.Bangkok)
-	to, err2 := time.ParseInLocation(time.DateOnly, parts[2], reconcile.Bangkok)
-	if err1 != nil || err2 != nil || !to.After(from) {
-		return errors.New("-rebuild-intervals dates must be YYYY-MM-DD with the end after the start")
-	}
-	svc := &ingest.Service{Store: store, Tracker: ingest.NewTracker(cfg.UnknownTimeout), Log: logger}
-	n, err := svc.RebuildIntervals(ctx, parts[0], from, to)
+	from, err := time.ParseInLocation(time.DateOnly, parts[1], reconcile.Bangkok)
 	if err != nil {
+		return errors.New("-rebuild-intervals date must be YYYY-MM-DD")
+	}
+	svc := &ingest.Service{Store: store, Log: logger, MaxOpenState: cfg.MaxOpenState}
+	if err := svc.RebuildIntervals(ctx, parts[0], from); err != nil {
 		return fmt.Errorf("rebuild intervals: %w", sanitize(err))
 	}
-	logger.Info("intervals rebuilt", "machine", parts[0], "intervals", n)
+	logger.Info("sessions and intervals rebuilt", "machine", parts[0], "from", parts[1])
 	return nil
 }
 

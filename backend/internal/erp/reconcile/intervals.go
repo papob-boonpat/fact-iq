@@ -45,7 +45,7 @@ func (Sweep) Merge(date string, sessions []Session, states []StateInterval) Time
 
 	type acc struct{ erp, run float64 }
 	perLot := map[LotKey]*acc{}
-	var erpSec, runSec, stopSec float64
+	var erpSec, runSec, stopSec, minorSec, downSec, breakSec, offSec float64
 
 	for i := 0; i+1 < len(points); i++ {
 		a, b := points[i], points[i+1]
@@ -66,10 +66,16 @@ func (Sweep) Merge(date string, sessions []Session, states []StateInterval) Time
 		}
 		seg := b.Sub(a).Seconds()
 		run := overlapSeconds(states, "RUN", a, b)
-		stop := overlapSeconds(states, "STOP", a, b)
+		minor := overlapSeconds(states, "MINOR_STOP", a, b)
+		down := overlapSeconds(states, "BREAKDOWN", a, b)
+		stop := overlapSeconds(states, "STOP", a, b) + overlapSeconds(states, "IDLE", a, b) + minor + down
 		erpSec += seg
 		runSec += run
 		stopSec += stop
+		minorSec += minor
+		downSec += down
+		breakSec += overlapSeconds(states, "PLANNED_BREAK", a, b)
+		offSec += overlapSeconds(states, "OFF", a, b)
 		share := float64(len(lots))
 		for key := range lots {
 			t := perLot[key]
@@ -86,8 +92,13 @@ func (Sweep) Merge(date string, sessions []Session, states []StateInterval) Time
 		ERPMin:  round2(erpSec / 60),
 		RunMin:  round2(runSec / 60),
 		StopMin: round2(stopSec / 60),
+
+		MinorStopMin: round2(minorSec / 60),
+		BreakdownMin: round2(downSec / 60),
+		BreakMin:     round2(breakSec / 60),
+		OffMin:       round2(offSec / 60),
 	}
-	tl.UnknownMin = math.Max(0, round2(tl.ERPMin-tl.RunMin-tl.StopMin))
+	tl.UnknownMin = math.Max(0, round2(tl.ERPMin-tl.RunMin-tl.StopMin-tl.BreakMin-tl.OffMin))
 	tl.RunOutsideERPMin = round2(runOutsideSeconds(date, closed, states) / 60)
 
 	keys := make([]LotKey, 0, len(perLot))

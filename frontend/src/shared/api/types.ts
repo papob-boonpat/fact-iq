@@ -47,6 +47,10 @@ export interface ComputedDailyOEE {
   erp_min: number;
   run_min: number;
   stop_min: number;
+  /** Parts of stop_min, and the PLANNED_BREAK machine state (not the calendar break). */
+  minor_stop_min: number;
+  breakdown_min: number;
+  event_break_min: number;
   qty: number;
   ideal_min: number;
   /** Run minutes of output that has a standard cycle time (the divisor of P). */
